@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Class Helper 데모</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <main class="landing">
+    <p class="small" style="font-weight:800;color:var(--primary-dark)">Class Helper · 시연용 데모</p>
+    <h1>손 들지 않아도 질문할 수 있는 수업</h1>
+    <p class="lead">e-Class의 QR 코드로 들어와 학번과 이름으로 입장한 뒤 익명 닉네임으로 질문하면, AI가 강의자료를 근거로 답하고 비슷한 질문을 하나로 묶어 줍니다. 수업이 끝나면 학생에게는 복습노트가, 교수에게는 질문 리포트가 만들어집니다.</p>
+    <div id="engine" style="margin-top:14px"></div>
+
+    <div class="steps">
+      <div class="card step">
+        <div class="num">1</div>
+        <h3>가상 e-Class에서 시작</h3>
+        <p>강의실 화면의 <b>QR 코드 확인</b> 버튼을 누르면 QR이 뜨고, 휴대폰으로 찍으면 학생 화면으로 이동합니다.</p>
+        <a class="btn primary" href="/eclass">가상 e-Class 열기</a>
+      </div>
+      <div class="card step">
+        <div class="num">2</div>
+        <h3>학생 화면</h3>
+        <p>QR 대신 입장 코드를 직접 넣어도 됩니다. 샘플 강의의 코드는 <b class="mono" id="sample-code">DS07</b> 입니다.</p>
+        <form class="row" id="code-form">
+          <input class="input mono" id="code" maxlength="8" autocomplete="off" aria-label="입장 코드" placeholder="DS07" style="text-transform:uppercase">
+          <button class="btn" type="submit">입장</button>
+        </form>
+      </div>
+      <div class="card step">
+        <div class="num">3</div>
+        <h3>교수 화면</h3>
+        <p>발표 모드로 수업을 진행하며 실시간 질문을 보고, 수업 후 리포트를 확인합니다. 강의자료(PDF)도 여기서 올립니다.</p>
+        <a class="btn" href="/p">교수 화면 열기</a>
+      </div>
+      <div class="card step">
+        <div class="num">4</div>
+        <h3>관리자 모드</h3>
+        <p>질문은 모두 닉네임으로 보입니다. 부적절한 질문이 있을 때만 관리자가 사유를 적고 작성자를 확인하며, 확인 기록이 남습니다.</p>
+        <a class="btn" href="/admin">관리자 모드 열기</a>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h3>혼자서 시연하는 순서</h3>
+      <ol class="muted" style="margin:8px 0 0;padding-left:20px;font-size:14px;display:flex;flex-direction:column;gap:4px">
+        <li>교수 화면에서 샘플 강의를 열고 <b>수업 시작</b>을 누릅니다.</li>
+        <li><b>가상 학생 참여시키기</b>를 누르면 가상 학생 40명이 입장해 질문합니다.</li>
+        <li>가상 e-Class의 QR을 휴대폰으로 찍고 학번·이름(시연에서는 가상 값)으로 입장한 뒤, "head 포인터가 왜 필요해요?"처럼 비슷한 질문을 입력해 봅니다.</li>
+        <li>교수 화면에서 <b>수업 종료</b>를 누른 뒤, 학생 화면의 복습노트와 교수 화면의 리포트를 확인합니다.</li>
+      </ol>
+    </div>
+  </main>
+
+  <script src="/js/common.js"></script>
+  <script>
+    (async function () {
+      const { h, api } = CH;
+      const form = document.getElementById('code-form');
+      const input = document.getElementById('code');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const code = (input.value.trim() || input.placeholder).toUpperCase();
+        if (/^[A-Z0-9]{4,8}$/.test(code)) location.href = '/j/' + code;
+        else CH.toast('입장 코드는 영문과 숫자 4~8자예요', 'error');
+      });
+      try {
+        const info = await api('/api/info');
+        document.getElementById('sample-code').textContent = info.sampleCode;
+        input.placeholder = info.sampleCode;
+        const e = info.engine;
+        document.getElementById('engine').append(
+          e.engine === 'claude'
+            ? h('p', { class: 'notice-bar ok' }, 'AI 엔진: Claude (' + e.model + ')' + (e.note ? ' · ' + e.note : ''))
+            : h('p', { class: 'notice-bar info' }, 'AI 엔진: 모의 엔진 · 강의자료에서 알맞은 문장을 골라 답합니다. ', e.note || '', ' API 키를 설정하면 Claude가 답합니다.'));
+      } catch (err) {
+        CH.toast(err.message, 'error');
+      }
+    })();
+  </script>
+</body>
+</html>

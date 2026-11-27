@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>강의자료 수정 · Class Helper</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="p-top">
+    <a class="btn ghost sm" href="/p" aria-label="강의자료 목록으로">←</a>
+    <div class="names">
+      <div class="t" id="title">강의자료 수정</div>
+      <div class="s" id="subtitle"></div>
+    </div>
+    <span class="spacer"></span>
+    <span class="small muted" id="dirty" role="status"></span>
+    <button class="btn primary" id="save" disabled>저장</button>
+  </header>
+  <div class="p-wrap" style="max-width:860px">
+    <div id="notices"></div>
+    <div id="editor"><p class="muted">불러오는 중…</p></div>
+    <div id="result" style="margin-top:14px"></div>
+  </div>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/slide-editor.js"></script>
+  <script src="/js/edit.js"></script>
+</body>
+</html>

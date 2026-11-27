@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>수업 화면 · Class Helper</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="p-top" id="top"></header>
+  <nav class="p-tabs" id="tabs" role="tablist"></nav>
+  <div class="p-wrap">
+    <div id="present" class="present">
+      <div>
+        <div class="stage" id="stage">
+          <div id="slide-host"></div>
+          <div id="overlays"></div>
+        </div>
+        <div class="stage-ctrl" id="ctrl"></div>
+        <div class="panel tools" id="tools"></div>
+      </div>
+      <aside class="panel" aria-label="실시간 질문">
+        <div class="panel-head" id="panel-head"></div>
+        <div class="panel-body" id="panel-body"></div>
+      </aside>
+    </div>
+    <div id="report" hidden></div>
+  </div>
+
+  <script src="/lib/qrcode.js"></script>
+  <script src="/js/common.js"></script>
+  <script src="/js/pdf.js"></script>
+  <script src="/js/console.js"></script>
+</body>
+</html>

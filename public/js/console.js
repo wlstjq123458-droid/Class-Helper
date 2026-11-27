@@ -1,0 +1,500 @@
+/* 교수 화면 ②: 발표 모드 + 실시간 질문 + 수업 후 리포트 */
+(function () {
+  'use strict';
+  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, openQrModal, qrSvg, baseUrls } = CH;
+
+  const code = (location.pathname.split('/')[2] || '').toUpperCase();
+  const base = '/api/lectures/' + code;
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    top: $('top'), tabs: $('tabs'), present: $('present'), report: $('report'), stage: $('stage'),
+    slideHost: $('slide-host'), overlays: $('overlays'), ctrl: $('ctrl'), tools: $('tools'),
+    panelHead: $('panel-head'), panelBody: $('panel-body'),
+  };
+
+  const P = {
+    dash: null,
+    slides: [],
+    tab: 'present',
+    openQ: null, // 펼친 질문
+    filter: 'confused', // 실시간 질문에 보일 범위: confused(아직 모르겠어요를 누른 질문) | nosource | all
+    overlay: false, // QR·질문 수를 슬라이드 위에 겹쳐 보일지
+    editing: null, // 답변을 고치고 있는 질문
+    editText: '',
+    busy: new Set(),
+    sig: '',
+    joinUrl: null, // QR 에 넣는 주소
+    pdfDoc: null,
+    shownSlide: 0, // 지금 무대에 그려진 슬라이드 번호
+  };
+
+  // ───────────────────────── 데이터 ─────────────────────────
+
+  function applyDash(dash) {
+    P.dash = dash;
+    const sig = JSON.stringify(dash);
+    if (sig === P.sig) return;
+    P.sig = sig;
+    render();
+  }
+
+  async function poll() {
+    if (document.hidden) return;
+    try {
+      applyDash(await api(base + '/dashboard'));
+    } catch (e) {
+      // 다음 주기에 다시 시도
+    }
+  }
+
+  async function act(key, request, okMessage) {
+    if (P.busy.has(key)) return null;
+    P.busy.add(key);
+    render();
+    try {
+      const data = await request();
+      if (data && data.session) applyDash(data);
+      if (okMessage) toast(okMessage);
+      return data;
+    } catch (err) {
+      toast(err.message, 'error');
+      return null;
+    } finally {
+      P.busy.delete(key);
+      render();
+    }
+  }
+
+  const session = (action, extra, okMessage) =>
+    act('session:' + action, () => api(base + '/session', { method: 'POST', body: Object.assign({ action }, extra) }), okMessage);
+
+  function moveSlide(next) {
+    P.dash.session.currentSlide = next; // 화면은 먼저 넘기고 서버에 알린다
+    P.sig = '';
+    render();
+    api(base + '/session', { method: 'POST', body: { action: 'slide', slideNo: next } }).then(applyDash).catch((err) => toast(err.message, 'error'));
+  }
+
+  function goSlide(no) {
+    const total = P.slides.length;
+    const next = Math.min(Math.max(no, 1), total);
+    if (!P.dash || next === P.dash.session.currentSlide) return;
+    // 수업 시작을 누르지 않고 슬라이드를 넘기면 알려 준다 (시작 전에는 학생이 질문할 수 없다)
+    if (P.dash.session.status === 'idle' && !P.previewOnly) {
+      openStartReminder(next);
+      return;
+    }
+    moveSlide(next);
+  }
+
+  function openStartReminder(next) {
+    if (document.querySelector('.modal-back')) return; // 이미 떠 있으면 또 띄우지 않는다
+    CH.modal('아직 수업을 시작하지 않았어요', (box, close) => {
+      const startBtn = h('button', { class: 'btn primary', type: 'button' }, icon('play', 16), '수업 시작하고 넘기기');
+      startBtn.addEventListener('click', async () => {
+        startBtn.disabled = true;
+        const data = await session('start', null, '수업을 시작했어요. 이제 학생들이 질문할 수 있어요.');
+        close();
+        if (data) moveSlide(next);
+      });
+      box.append(
+        h('p', null, '수업 시작을 누르기 전에는 학생들이 입장만 할 수 있고 질문은 할 수 없어요.'),
+        h('p', { class: 'small muted', style: 'margin-top:6px' }, '수업 전에 자료를 미리 넘겨 보는 중이라면 시작하지 않고 넘길 수 있어요. 이 경우 이 알림은 화면을 새로 고칠 때까지 다시 뜨지 않아요.'),
+        h('div', { class: 'row wrap', style: 'margin-top:14px' },
+          startBtn,
+          h('button', { class: 'btn', type: 'button', onclick: () => { P.previewOnly = true; close(); moveSlide(next); } }, '시작하지 않고 넘기기'),
+          h('button', { class: 'btn ghost', type: 'button', onclick: close }, '취소')));
+      setTimeout(() => startBtn.focus(), 0);
+    });
+  }
+
+  // ───────────────────────── 발표 모드 ─────────────────────────
+
+  function slideDom(slide) {
+    if (!slide) return h('div', { class: 'slide' }, h('div', { class: 'slide-title' }, '슬라이드가 없어요'));
+    const lines = slide.bullets && slide.bullets.length ? slide.bullets : (slide.text || '').split('\n').filter(Boolean);
+    const cover = slide.no === 1 && lines.length <= 2;
+    return h('div', { class: 'slide' + (cover ? ' cover' : '') },
+      h('div', { class: 'slide-title' }, slide.title),
+      lines.length ? h('ul', { class: 'slide-bullets' }, lines.map((l) => h('li', null, l))) : null,
+      slide.code ? h('pre', { class: 'slide-code' }, slide.code) : null);
+  }
+
+  /**
+   * 글로 된 슬라이드가 무대보다 길면 글자 크기(--fit)를 줄여 한 화면에 맞춘다.
+   * 가장 작게 줄여도 넘치면 잘라 내지 않고 스크롤할 수 있게 한다.
+   */
+  function fitSlide() {
+    const el = els.slideHost.querySelector('.slide');
+    if (!el) return;
+    let fit = 1;
+    el.style.overflowY = 'hidden';
+    el.style.setProperty('--fit', '1');
+    while (el.scrollHeight > el.clientHeight + 1 && fit > 0.45) {
+      fit -= 0.05;
+      el.style.setProperty('--fit', fit.toFixed(2));
+    }
+    el.style.overflowY = el.scrollHeight > el.clientHeight + 1 ? 'auto' : 'hidden';
+  }
+
+  function showTextSlide(slide) {
+    els.stage.style.removeProperty('--ratio');
+    clear(els.slideHost, slideDom(slide));
+    fitSlide();
+  }
+
+  async function drawSlide(no) {
+    if (P.shownSlide === no) return;
+    P.shownSlide = no;
+    const slide = P.slides.find((s) => s.no === no);
+    if (!P.pdfDoc) {
+      showTextSlide(slide);
+      return;
+    }
+    try {
+      const canvas = await CH.pdf.renderPage(P.pdfDoc, no);
+      if (P.shownSlide !== no) return;
+      // 무대 비율을 PDF 쪽 비율에 맞춘다 (4:3 자료가 16:9 무대에서 위아래가 잘리던 문제)
+      const ratio = Math.min(Math.max(canvas.width / canvas.height, 1), 2.4);
+      els.stage.style.setProperty('--ratio', String(ratio));
+      clear(els.slideHost, h('div', { class: 'slide-pdf' }, canvas));
+    } catch (e) {
+      if (P.shownSlide === no) showTextSlide(slide); // PDF 를 못 그리면 글로 대신 보여 준다
+    }
+  }
+
+  function renderStage() {
+    const d = P.dash;
+    const no = d.session.currentSlide;
+    drawSlide(no);
+
+    const total = d.stats.questionEvents;
+    const needs = d.clusters.filter((c) => c.needsProfessor).length;
+    const questionText = total > 0
+      ? '질문 ' + total + '건' + (d.hot ? ' · p.' + d.hot.no + '에 몰림' : '') + (needs ? ' · 확인 필요 ' + needs : '')
+      : '';
+
+    // QR 과 질문 수를 슬라이드 위에 겹치면 내용을 가린다. 기본은 끄고, 필요할 때만 켠다 (전체 화면에서는 Q 키)
+    const overlays = [];
+    if (P.overlay) {
+      if (P.joinUrl) {
+        overlays.push(h('button', { class: 'ov ov-qr', title: 'QR 크게 보기', 'aria-label': 'QR 코드 크게 보기', onclick: () => openQrModal(d.lecture) },
+          qrSvg(P.joinUrl), h('span', null, d.lecture.code)));
+      }
+      if (questionText) overlays.push(h('div', { class: 'ov ov-badge' }, questionText));
+    }
+    clear(els.overlays, overlays);
+
+    clear(els.ctrl,
+      h('button', { class: 'btn', disabled: no <= 1, onclick: () => goSlide(no - 1) }, icon('left', 16), '이전'),
+      h('span', { class: 'pos' }, 'p.' + no + ' / ' + P.slides.length),
+      h('button', { class: 'btn', disabled: no >= P.slides.length, onclick: () => goSlide(no + 1) }, '다음', icon('right', 16)),
+      h('button', { class: 'btn', onclick: toggleFullscreen }, icon('expand', 16), '전체 화면'),
+      h('button', {
+        class: 'btn' + (P.overlay ? ' on' : ''), 'aria-pressed': P.overlay ? 'true' : 'false', title: '슬라이드 위에 QR과 질문 수를 겹쳐 보여요 (Q 키)',
+        onclick: toggleOverlay,
+      }, icon('qr', 16), P.overlay ? 'QR 겹쳐 보기 끄기' : 'QR 겹쳐 보기'),
+      h('span', { class: 'spacer' }),
+      questionText ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
+      d.session.status === 'idle'
+        ? h('p', { class: 'notice-bar warn', style: 'flex-basis:100%;margin-top:4px' }, '수업 시작 전이에요. 학생들은 입장만 할 수 있고, 오른쪽 위의 "수업 시작"을 눌러야 질문할 수 있어요.')
+        : null);
+  }
+
+  function toggleOverlay() {
+    P.overlay = !P.overlay;
+    render();
+  }
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (els.stage.requestFullscreen) els.stage.requestFullscreen().catch(() => toast('전체 화면을 열지 못했어요.', 'error'));
+  }
+
+  function renderTools() {
+    const d = P.dash;
+    clear(els.tools,
+      h('h3', null, '시연 도구'),
+      h('p', null, '혼자 시연할 때 쓰는 도구예요. 가상 학생은 실제 학생과 같은 절차로 입장·질문하므로 묶기와 통계가 그대로 동작해요. 실제 학생 데이터는 쓰지 않아요.'),
+      h('div', { class: 'row wrap' },
+        h('button', {
+          class: 'btn',
+          disabled: d.session.status !== 'live' || d.simulating || d.joinedSimulated > 0 || P.busy.has('simulate'),
+          title: d.session.status !== 'live' ? '수업 중일 때만 쓸 수 있어요' : '',
+          onclick: () => act('simulate', () => api(base + '/simulate', { method: 'POST' }), '가상 학생들이 입장하고 있어요.'),
+        }, icon('users', 16), d.session.status === 'idle' ? '가상 학생 참여시키기 (수업 시작 후)' : d.session.status === 'ended' && !d.joinedSimulated ? '가상 학생 참여시키기 (수업 중에만)' : d.simulating ? '가상 학생들이 질문하는 중…' : d.joinedSimulated > 0 ? '가상 학생 ' + d.joinedSimulated + '명 참여함' : '가상 학생 참여시키기'),
+        h('button', {
+          class: 'btn danger',
+          onclick: () => { if (confirm('입장한 학생, 질문, 통계를 모두 지우고 수업 전 상태로 되돌릴까요?')) session('reset', null, '수업 전 상태로 되돌렸어요.'); },
+        }, icon('refresh', 16), '데모 초기화')));
+  }
+
+  // ───────────────────────── 실시간 질문 ─────────────────────────
+
+  function sortedClusters() {
+    return P.dash.clusters.slice().sort((a, b) => Number(b.needsProfessor) - Number(a.needsProfessor) || b.count - a.count || b.createdAt - a.createdAt);
+  }
+
+  function clusterTags(c) {
+    const tags = [];
+    if (c.pinned) tags.push(h('span', { class: 'pill live' }, '교수 답변 고정'));
+    else if (c.status === 'no_source') tags.push(h('span', { class: 'pill warn' }, '자료에 없음'));
+    else if (c.status === 'pending') tags.push(h('span', { class: 'pill' }, '답변 생성 중'));
+    if (c.needsProfessor) tags.push(h('span', { class: 'pill danger' }, '교수 확인 필요'));
+    if (c.understood) tags.push(h('span', { class: 'tiny muted' }, '이해 ' + c.understood));
+    if (c.confused + c.still) tags.push(h('span', { class: 'tiny', style: 'color:var(--danger);font-weight:700' }, '아직 모름 ' + (c.confused + c.still)));
+    if (c.outsideCount) tags.push(h('span', { class: 'tiny muted' }, '수업 외 ' + c.outsideCount));
+    return tags;
+  }
+
+  function clusterDetail(c) {
+    const box = h('div', { class: 'q-open', onclick: (e) => e.stopPropagation() });
+    if (P.editing === c.id) {
+      const ta = h('textarea', { class: 'input', rows: '4', maxlength: '1000', 'aria-label': '교수 답변' });
+      ta.value = P.editText;
+      ta.addEventListener('input', () => { P.editText = ta.value; });
+      box.append(
+        h('div', { class: 'lbl' }, '교수 답변 (저장하면 학생 화면의 답변이 이 내용으로 바뀌어요)'),
+        ta,
+        h('div', { class: 'row', style: 'margin-top:8px' },
+          h('button', {
+            class: 'btn primary sm',
+            onclick: async () => {
+              const data = await act('pin:' + c.id, () => api(base + '/clusters/' + c.id + '/pin', { method: 'POST', body: { text: P.editText } }), '교수 답변으로 고정했어요.');
+              if (data) { P.editing = null; render(); }
+            },
+          }, '교수 답변으로 고정'),
+          h('button', { class: 'btn sm', onclick: () => { P.editing = null; render(); } }, '취소')));
+      setTimeout(() => ta.focus(), 0);
+      return box;
+    }
+    box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : 'AI 답변' + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
+    box.append(h('div', null, c.answer ? c.answer.text : c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 직접 답변을 적어 고정할 수 있어요.'));
+    if (c.detail) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '풀어 쓴 설명 ("아직 모르겠어요"를 누른 학생에게 보임)'), h('div', null, c.detail.text));
+    if (c.variants.length) {
+      box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '같은 묶음에 들어온 다른 표현'), h('ul', { class: 'variants' }, c.variants.map((v) => h('li', null, v))));
+    }
+    box.append(h('div', { class: 'row', style: 'margin-top:10px' },
+      h('button', { class: 'btn sm', onclick: () => { P.editing = c.id; P.editText = c.answer ? c.answer.text : ''; render(); } }, icon('edit', 15), c.answer ? '답변 고쳐서 고정' : '직접 답변하기')));
+    return box;
+  }
+
+  // 실시간 질문에 보일 범위. 기본은 "AI 답변을 보고도 아직 모르겠어요를 누른 질문"만 보여 준다.
+  // AI 가 해결한 질문까지 다 보이면 수업 중인 교수가 정작 봐야 할 질문을 놓치기 때문이다.
+  const FILTERS = {
+    confused: {
+      label: '아직 모르는 질문',
+      test: (c) => c.confused + c.still > 0,
+      sort: (a, b) => b.confused + b.still - (a.confused + a.still) || b.count - a.count || b.createdAt - a.createdAt,
+      empty: ['"아직 모르겠어요"를 누른 질문이 없어요', '학생이 AI 답변을 보고도 이해하지 못했다고 표시하면 여기에 나타나요. 다른 질문은 위의 "전체"에서 볼 수 있어요.'],
+    },
+    nosource: {
+      label: '자료에 없음',
+      test: (c) => c.status === 'no_source',
+      sort: (a, b) => b.count - a.count || b.createdAt - a.createdAt,
+      empty: ['자료에 없는 질문이 없어요', '강의자료에서 근거를 찾지 못해 AI가 답하지 않은 질문이 여기에 모여요.'],
+    },
+    all: {
+      label: '전체',
+      test: () => true,
+      sort: null,
+      empty: ['아직 질문이 없어요', '학생들이 QR로 입장해서 질문하면 여기에 모여요. 아래 시연 도구로 가상 학생을 참여시킬 수도 있어요.'],
+    },
+  };
+
+  function renderPanel() {
+    const d = P.dash;
+    const counts = {};
+    for (const key of Object.keys(FILTERS)) counts[key] = d.clusters.filter(FILTERS[key].test).length;
+    clear(els.panelHead,
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { class: 'row' }, h('h3', null, '실시간 질문'), h('span', { class: 'small muted' }, '전체 ' + d.stats.questionEvents + '건 · 묶음 ' + d.stats.clusters + '개')),
+        h('div', { class: 'row wrap', style: 'margin-top:8px;gap:6px', role: 'group', 'aria-label': '보일 질문 범위' },
+          Object.keys(FILTERS).map((key) => h('button', {
+            class: 'chip' + (P.filter === key ? ' on' : ''), 'aria-pressed': P.filter === key ? 'true' : 'false',
+            onclick: () => { P.filter = key; P.editing = null; render(); },
+          }, FILTERS[key].label + ' ' + counts[key])))));
+    // 답변을 적는 동안에는 목록을 다시 그리지 않는다 (입력 중인 글과 커서가 사라지지 않게)
+    if (P.editing && P.editorShownFor === P.editing) return;
+    P.editorShownFor = P.editing;
+    const filter = FILTERS[P.filter];
+    const list = (filter.sort ? d.clusters.slice().sort(filter.sort) : sortedClusters()).filter(filter.test);
+    if (!list.length) {
+      clear(els.panelBody, h('div', { class: 'empty' }, h('b', null, filter.empty[0]), filter.empty[1]));
+      return;
+    }
+    const keep = els.panelBody.scrollTop;
+    clear(els.panelBody, list.map((c) => h('div', {
+      class: 'q-row' + (c.needsProfessor ? ' alert' : ''),
+      onclick: () => { P.openQ = P.openQ === c.id ? null : c.id; render(); },
+    },
+      h('div', { class: 'q-line' },
+        h('span', { class: 'page-tag' }, 'p.' + c.slideNo),
+        h('span', { class: 'q' }, c.question),
+        h('span', { class: 'count' }, icon('users', 13), c.count + '명')),
+      h('div', { class: 'q-meta' }, clusterTags(c)),
+      P.openQ === c.id ? clusterDetail(c) : null)));
+    els.panelBody.scrollTop = keep;
+  }
+
+  // ───────────────────────── 리포트 ─────────────────────────
+
+  const fmt = (n) => Number(n || 0).toLocaleString('ko-KR');
+
+  function metric(label, value, hint) {
+    return h('div', { class: 'metric' }, h('div', { class: 'k' }, label), h('div', { class: 'v' }, value), hint ? h('div', { class: 'd' }, hint) : null);
+  }
+
+  function renderReport() {
+    const d = P.dash;
+    const s = d.stats;
+    const est = s.estimated ? ' (추정)' : '';
+    const maxQ = Math.max(1, ...d.perSlide.map((p) => p.questions));
+    const hotNos = d.perSlide.slice().sort((a, b) => b.questions - a.questions).filter((p) => p.questions > 0).slice(0, 2).map((p) => p.no);
+    const answered = d.clusters.slice().sort((a, b) => b.count - a.count || a.slideNo - b.slideNo);
+    const unresolved = answered.filter((c) => c.needsProfessor);
+    const outside = answered.filter((c) => c.outsideCount > 0);
+
+    clear(els.report,
+      d.session.status === 'live' ? h('p', { class: 'notice-bar info', style: 'margin-bottom:12px' }, '수업이 진행 중이에요. 리포트는 실시간으로 갱신되고, 수업을 종료하면 최종본이 돼요.') : null,
+      s.estimated ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:12px' }, '지금은 모의 엔진으로 동작하고 있어서 토큰 수는 "같은 요청을 실제 모델에 보냈다면" 기준의 추정치예요. API 키를 설정하면 실제 사용량으로 집계돼요.') : null,
+      h('div', { class: 'metrics' },
+        metric('입장 인원', fmt(d.joined) + '명', d.joinedSimulated ? '가상 학생 ' + d.joinedSimulated + '명 포함' : '익명 기기 기준'),
+        metric('전체 질문', fmt(s.questionEvents) + '건', '직접 질문 + 나도 궁금해요'),
+        metric('질문 묶음', fmt(s.clusters) + '개', '비슷한 질문을 합친 수'),
+        metric('AI 호출', fmt(s.aiCalls) + '회', '답변 재사용 ' + fmt(s.reuses) + '회'),
+        metric('재사용률', Math.round(s.reuseRate * 100) + '%', 'AI를 다시 부르지 않은 질문 비율'),
+        metric('사용 토큰' + est, fmt(s.tokensUsed), '질문 1건당 평균 ' + fmt(s.avgTokensPerQuestion)),
+        metric('절약 토큰' + est, fmt(s.tokensSaved), '묶기와 재사용으로 아낀 양'),
+        metric('차단한 글', fmt(s.blocked) + '건', '부적절 표현 필터')),
+      h('div', { class: 'report-grid' },
+        h('div', null,
+          h('div', { class: 'card' },
+            h('h3', null, '슬라이드별 질문 수'),
+            h('p', { class: 'small muted', style: 'margin-bottom:8px' }, '어느 슬라이드에서 학생들이 막혔는지 보여 줘요.'),
+            h('div', { class: 'bars', role: 'img', 'aria-label': '슬라이드별 질문 수 막대그래프' },
+              d.perSlide.map((p) => h('div', { class: 'bar-col' + (hotNos.includes(p.no) ? ' hot' : ''), title: 'p.' + p.no + ' ' + p.title + ' · ' + p.questions + '건' },
+                p.questions ? h('span', { class: 'n' }, p.questions) : null,
+                h('div', { class: 'b', style: 'height:' + Math.round((p.questions / maxQ) * 82) + '%' })))),
+            h('div', { class: 'bar-labels' }, d.perSlide.map((p) => h('span', { class: hotNos.includes(p.no) ? 'hot' : '' }, d.perSlide.length > 24 && p.no % 5 !== 0 && !hotNos.includes(p.no) ? '' : p.no)))),
+          h('div', { class: 'card' },
+            h('h3', { style: 'margin-bottom:6px' }, '많이 나온 질문'),
+            answered.length
+              ? h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
+                  h('thead', null, h('tr', null, h('th', null, '쪽'), h('th', null, '질문'), h('th', { class: 'num' }, '학생 수'), h('th', { class: 'num' }, '이해 / 아직 모름'), h('th', null, '답변'))),
+                  h('tbody', null, answered.map((c) => h('tr', null,
+                    h('td', null, h('span', { class: 'page-tag' }, 'p.' + c.slideNo)),
+                    h('td', null, c.question),
+                    h('td', { class: 'num' }, c.count + '명'),
+                    h('td', { class: 'num' }, c.understood + ' / ' + (c.confused + c.still)),
+                    h('td', null, c.pinned ? '교수' : c.status === 'no_source' ? '자료에 없음' : c.status === 'pending' ? '생성 중' : 'AI'))))))
+              : h('p', { class: 'muted small' }, '아직 질문이 없어요.'))),
+        h('div', null,
+          h('div', { class: 'card' },
+            h('h3', { style: 'margin-bottom:2px' }, '자동 분석'),
+            h('p', { class: 'tiny muted' }, '질문 기록을 규칙으로 요약한 것으로, 토큰을 쓰지 않아요.'),
+            d.insights.map((t) => h('div', { class: 'insight' }, icon('bulb', 17), h('span', null, t)))),
+          h('div', { class: 'card' },
+            h('h3', { style: 'margin-bottom:6px' }, '교수 확인이 필요한 질문'),
+            unresolved.length
+              ? unresolved.map((c) => h('div', { class: 'insight' }, icon('alert', 17),
+                  h('span', null, h('b', null, 'p.' + c.slideNo + ' '), c.question, h('span', { class: 'muted tiny' }, c.status === 'no_source' ? ' · 자료에 없음' : ' · 설명 뒤에도 어려워함'))))
+              : h('p', { class: 'muted small' }, '없어요.')),
+          // 질문은 이제 수업 중에만 받는다. 그 전에 쌓인 수업 외 질문 기록이 있을 때만 보여 준다.
+          outside.length
+            ? h('div', { class: 'card' },
+                h('h3', { style: 'margin-bottom:2px' }, '수업 외 질문'),
+                h('p', { class: 'tiny muted', style: 'margin-bottom:4px' }, '수업 중에만 질문을 받도록 바꾸기 전에 들어온 기록이에요.'),
+                outside.map((c) => h('div', { class: 'insight' }, icon('chat', 17), h('span', null, h('b', null, 'p.' + c.slideNo + ' '), c.question, h('span', { class: 'muted tiny' }, ' · ' + c.outsideCount + '명')))))
+            : null)));
+  }
+
+  // ───────────────────────── 화면 그리기 ─────────────────────────
+
+  function renderTop() {
+    const d = P.dash;
+    const status = d.session.status;
+    const e = d.engine;
+    const startBtn = status === 'live'
+      ? h('button', { class: 'btn danger', disabled: P.busy.has('session:end'), onclick: () => session('end', null, '수업을 종료했어요. 학생들의 복습노트가 완성됐어요.') }, icon('stop', 16), '수업 종료')
+      : h('button', { class: 'btn primary', disabled: P.busy.has('session:start'), onclick: () => session('start', null, '수업을 시작했어요.') }, icon('play', 16), status === 'ended' ? '수업 다시 시작' : '수업 시작');
+    clear(els.top,
+      h('a', { class: 'btn ghost sm', href: '/p', 'aria-label': '강의자료 목록으로' }, '←'),
+      h('div', { class: 'names' },
+        h('div', { class: 't' }, lectureLine(d.lecture)),
+        h('div', { class: 's' }, courseLine(d.lecture) + (d.lecture.professor ? ' · ' + d.lecture.professor : ''))),
+      h('span', { class: 'spacer' }),
+      h('span', { class: 'pill' + (e.engine === 'claude' ? ' live' : ''), title: e.note || '' }, e.engine === 'claude' ? 'AI: Claude' : 'AI: 모의 엔진'),
+      statusPill(status),
+      h('span', { class: 'small', style: 'font-weight:700' }, icon('users', 16), ' 입장 ' + d.joined + '명'),
+      h('button', { class: 'btn', onclick: () => openQrModal(d.lecture) }, icon('qr', 16), 'QR 코드'),
+      startBtn);
+    const tab = (id, label, ic) => h('button', {
+      class: 'tab' + (P.tab === id ? ' on' : ''), role: 'tab', 'aria-selected': P.tab === id ? 'true' : 'false',
+      onclick: () => { P.tab = id; render(); },
+    }, icon(ic, 16), ' ' + label);
+    clear(els.tabs, tab('present', '발표 모드', 'screen'), tab('report', '리포트', 'chart'));
+  }
+
+  function render() {
+    if (!P.dash) return;
+    document.title = lectureLine(P.dash.lecture) + ' · 수업 화면';
+    renderTop();
+    els.present.hidden = P.tab !== 'present';
+    els.report.hidden = P.tab !== 'report';
+    if (P.tab === 'present') {
+      renderStage();
+      renderTools();
+      renderPanel();
+    } else {
+      renderReport();
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (!P.dash || P.tab !== 'present') return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || document.querySelector('.modal-back')) return;
+    const no = P.dash.session.currentSlide;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); goSlide(no + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goSlide(no - 1); }
+    else if ((e.key === 'q' || e.key === 'Q' || e.key === 'ㅂ') && !e.ctrlKey && !e.metaKey && !e.altKey) toggleOverlay(); // 한글 입력 상태의 Q 는 ㅂ
+  });
+
+  // 창 크기가 바뀌거나 전체 화면을 오가면 글 슬라이드의 글자 크기를 다시 맞춘다
+  let refitTimer = null;
+  const refit = () => {
+    clearTimeout(refitTimer);
+    refitTimer = setTimeout(fitSlide, 80);
+  };
+  window.addEventListener('resize', refit);
+  document.addEventListener('fullscreenchange', refit);
+
+  async function init() {
+    try {
+      const [dash, slideData] = await Promise.all([api(base + '/dashboard'), api(base + '/slides')]);
+      P.slides = slideData.slides;
+      try {
+        const bases = await baseUrls();
+        P.joinUrl = bases.list[0].url + '/j/' + code;
+      } catch (e) {
+        P.joinUrl = location.origin + '/j/' + code;
+      }
+      applyDash(dash);
+      setInterval(poll, 2000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+      if (dash.lecture.hasPdf) {
+        // 올린 PDF 가 있으면 원본 그대로 발표한다. 불러오지 못하면 글로 표시된 화면을 그대로 둔다.
+        CH.pdf.openPdf({ url: '/files/' + code + '.pdf' }).then((doc) => {
+          P.pdfDoc = doc;
+          P.shownSlide = 0;
+          render();
+        }).catch(() => toast('PDF 원본을 불러오지 못해 글만 표시해요.', 'error'));
+      }
+    } catch (err) {
+      clear(els.top, h('a', { class: 'btn ghost sm', href: '/p' }, '←'), h('div', { class: 'names' }, h('div', { class: 't' }, '수업 화면을 열 수 없어요')));
+      clear(els.present, h('p', { class: 'notice-bar error' }, err.message));
+    }
+  }
+
+  init();
+})();

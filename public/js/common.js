@@ -1,0 +1,289 @@
+/* Class Helper 데모: 모든 화면이 함께 쓰는 도우미 (window.CH) */
+(function () {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    qr: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM14 20h2M20 14h1"/>',
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2 .7 3.2 2.4 3.6 5.2"/>',
+    send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+    download: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/>',
+    upload: '<path d="M12 16V5m0 0l-4 4m4-4l4 4M5 19h14"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+    left: '<path d="M15 5l-7 7 7 7"/>',
+    right: '<path d="M9 5l7 7-7 7"/>',
+    down: '<path d="M5 9l7 7 7-7"/>',
+    bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+    alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2v.3"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    note: '<path d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    play: '<path d="M7 4l13 8-13 8z"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="1.5"/>',
+    edit: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>',
+    refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+    screen: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+    chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  };
+
+  function icon(name, size) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    const s = size || 18;
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', s);
+    svg.setAttribute('height', s);
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('icon');
+    svg.innerHTML = ICONS[name] || '';
+    return svg;
+  }
+
+  /**
+   * 요소 만들기: h('div', { class: 'card', onclick: fn }, '글자', 다른요소, ...)
+   * 문자열은 항상 "글자"로 들어가므로, 학생이 쓴 질문을 그대로 넣어도 태그로 해석되지 않습니다(XSS 방지).
+   */
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value == null || value === false) continue;
+      if (key === 'class') el.className = value;
+      else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2), value);
+      else if (value === true) el.setAttribute(key, '');
+      else el.setAttribute(key, value);
+    }
+    add(el, children);
+    return el;
+  }
+
+  function add(el, children) {
+    for (const child of children.flat(Infinity)) {
+      if (child == null || child === false) continue;
+      el.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return el;
+  }
+
+  function clear(el, ...children) {
+    el.replaceChildren();
+    return add(el, children);
+  }
+
+  /** 서버 API 호출. 실패하면 서버가 준 한국어 메시지로 Error 를 던집니다. */
+  async function api(path, options) {
+    const { method = 'GET', body, raw, contentType } = options || {};
+    const init = { method, headers: {} };
+    if (raw) {
+      init.body = raw;
+      init.headers['Content-Type'] = contentType || 'application/octet-stream';
+    } else if (body !== undefined) {
+      init.body = JSON.stringify(body);
+      init.headers['Content-Type'] = 'application/json';
+    }
+    let res;
+    try {
+      res = await fetch(path, init);
+    } catch (e) {
+      throw new Error('서버에 연결하지 못했어요. 네트워크를 확인해 주세요.');
+    }
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      // 본문이 JSON 이 아님
+    }
+    if (!res.ok) {
+      const err = new Error((data && data.message) || '요청이 실패했어요 (' + res.status + ')');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  /** 익명 기기 식별값. crypto.randomUUID 는 http 주소(휴대폰 접속)에서 못 쓰므로 getRandomValues 사용 */
+  function randomId() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  let toastWrap = null;
+  function toast(message, kind) {
+    if (!toastWrap) {
+      toastWrap = h('div', { class: 'toast-wrap', role: 'status', 'aria-live': 'polite' });
+      document.body.append(toastWrap);
+    }
+    const el = h('div', { class: 'toast' + (kind === 'error' ? ' error' : '') }, message);
+    toastWrap.append(el);
+    setTimeout(() => el.remove(), kind === 'error' ? 4500 : 2800);
+  }
+
+  /** 클립보드 복사. http 주소에서는 navigator.clipboard 가 막혀 있어 예전 방식으로 대신합니다. */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) {
+      // 아래 방식으로 다시 시도
+    }
+    const ta = h('textarea', { style: 'position:fixed;left:-999px;top:0;opacity:0' });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
+  function downloadText(filename, text) {
+    const blob = new Blob(['﻿' + text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: filename });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  /** QR 코드 SVG. /lib/qrcode.js (qrcode-generator, MIT) 가 먼저 로드되어 있어야 합니다. */
+  function qrSvg(text) {
+    const qr = window.qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    const n = qr.getModuleCount();
+    const margin = 4; // 인식에 필요한 여백
+    const size = n + margin * 2;
+    let d = '';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) if (qr.isDark(r, c)) d += 'M' + (c + margin) + ' ' + (r + margin) + 'h1v1h-1z';
+    }
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'QR 코드: ' + text);
+    svg.innerHTML = '<rect width="100%" height="100%" fill="#fff"/><path fill="#111" d="' + d + '"/>';
+    return svg;
+  }
+
+  function isLocalHost() {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  }
+
+  /** QR 에 넣을 주소 후보: 서비스 주소 → 지금 접속한 주소 → 같은 Wi-Fi 주소 */
+  let baseCache = null;
+  async function baseUrls() {
+    if (baseCache) return baseCache;
+    const info = await api('/api/info');
+    const list = [];
+    if (info.publicUrl) list.push({ url: info.publicUrl, label: '서비스 주소' });
+    if (!isLocalHost()) list.push({ url: location.origin, label: '지금 접속한 주소' });
+    for (const item of info.lanUrls || []) {
+      if (!list.some((x) => x.url === item.url)) list.push({ url: item.url, label: '같은 Wi-Fi · ' + item.name });
+    }
+    const phoneReady = list.length > 0;
+    if (!phoneReady) list.push({ url: location.origin, label: '이 PC에서만' });
+    baseCache = { info, list, phoneReady };
+    return baseCache;
+  }
+
+  function courseLine(lec) {
+    return [lec.courseName, lec.section].filter(Boolean).join(' ');
+  }
+  function lectureLine(lec) {
+    return (lec.week ? lec.week + '주차 · ' : '') + lec.title;
+  }
+  const STATUS_TEXT = { idle: '수업 전', live: '수업 중', ended: '수업 종료' };
+  function statusPill(status) {
+    return h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status] || status);
+  }
+
+  function modal(title, build) {
+    const back = h('div', { class: 'modal-back', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+    const close = () => {
+      back.remove();
+      document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    const box = h('div', { class: 'modal' },
+      h('div', { class: 'modal-head' },
+        h('h2', null, title),
+        h('button', { class: 'btn ghost sm', 'aria-label': '닫기', onclick: close }, icon('x'))));
+    build(box, close);
+    back.append(box);
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close();
+    });
+    document.addEventListener('keydown', onKey);
+    // 전체 화면으로 발표 중이면 그 화면 안에 띄워야 보인다
+    (document.fullscreenElement || document.body).append(back);
+    return close;
+  }
+
+  /** "QR 코드 확인" 창 */
+  async function openQrModal(lec) {
+    let bases;
+    try {
+      bases = await baseUrls();
+    } catch (e) {
+      toast(e.message, 'error');
+      return;
+    }
+    modal('QR 코드로 입장', (box) => {
+      const qrBox = h('div', { class: 'qr-box' });
+      const urlBox = h('div', { class: 'qr-url' });
+      let current = bases.list[0].url;
+      const draw = () => {
+        const url = current + '/j/' + lec.code;
+        clear(qrBox, qrSvg(url));
+        clear(urlBox, url);
+      };
+      box.append(
+        h('p', { class: 'small muted', style: 'margin-bottom:10px' }, courseLine(lec) + ' · ' + lectureLine(lec)),
+        qrBox,
+        urlBox,
+        h('div', { class: 'qr-code-line' }, '입장 코드', h('b', null, lec.code)),
+      );
+      if (bases.list.length > 1) {
+        const select = h('select', { class: 'input', 'aria-label': 'QR에 넣을 주소', onchange: (e) => { current = e.target.value; draw(); } },
+          bases.list.map((b) => h('option', { value: b.url }, b.label + ' — ' + b.url)));
+        box.append(h('label', { class: 'field', style: 'margin-top:12px' }, h('span', null, 'QR에 넣을 주소 (휴대폰이 접속할 주소)'), select));
+      }
+      box.append(
+        bases.phoneReady
+          ? h('p', { class: 'notice-bar info', style: 'margin-top:12px' }, '휴대폰 카메라로 찍으면 설치나 로그인 없이 바로 입장해요.', bases.info.publicUrl ? '' : ' (PC와 같은 Wi-Fi에 연결되어 있어야 해요.)')
+          : h('p', { class: 'notice-bar warn', style: 'margin-top:12px' }, '네트워크 주소를 찾지 못해 이 QR은 이 PC에서만 열려요. Wi-Fi 연결을 확인한 뒤 서버를 다시 켜 주세요.'),
+        bases.info.publicUrl ? null : h('details', { class: 'small muted', style: 'margin-top:10px' },
+          h('summary', { style: 'cursor:pointer;font-weight:600' }, '휴대폰에서 안 열릴 때'),
+          h('ol', { style: 'margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:3px' },
+            h('li', null, '휴대폰이 LTE/5G가 아니라 PC와 같은 Wi-Fi에 연결되어 있는지 확인해요.'),
+            h('li', null, 'PC의 Windows 방화벽에서 이 서버의 포트(' + bases.info.port + ')로 들어오는 연결을 허용해요.'),
+            h('li', null, '학교 Wi-Fi처럼 기기끼리의 연결을 막는 곳에서는 휴대폰 핫스팟에 PC를 연결한 뒤 이 페이지를 새로 고쳐요.'))),
+        h('div', { class: 'row', style: 'margin-top:12px' },
+          h('a', { class: 'btn primary', style: 'flex:1', href: '/j/' + lec.code, target: '_blank', rel: 'noopener' }, '이 기기에서 학생 화면 열기'),
+          h('button', { class: 'btn', onclick: async () => toast((await copyText(current + '/j/' + lec.code)) ? '주소를 복사했어요' : '복사하지 못했어요') }, icon('copy'), '주소 복사')),
+      );
+      draw();
+    });
+  }
+
+  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, openQrModal };
+})();

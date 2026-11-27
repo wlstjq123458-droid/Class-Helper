@@ -1,0 +1,17 @@
+{
+  "name": "class-helper-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Class Helper 데모: 강의자료 기반 익명 질문·질문 묶기·복습노트 (DSU AI 챌린지 2026)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node tools/try-similarity.js"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/sdk": "^1.12.0"
+  }
+}

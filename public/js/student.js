@@ -1,0 +1,633 @@
+/* 학생 화면: QR 로 들어와 익명으로 질문하고, 수업 후 복습노트를 받는다 */
+(function () {
+  'use strict';
+  const { h, clear, icon, api, toast, copyText, downloadText, courseLine, lectureLine, STATUS_TEXT } = CH;
+
+  const app = document.getElementById('app');
+  const code = (location.pathname.split('/')[2] || '').toUpperCase();
+  const base = '/api/lectures/' + code;
+
+  // 기기 식별값. 입장할 때 학번·이름과 함께 한 번 보내고, 그 뒤 질문에는 이 값만 붙는다.
+  // 주소 끝에 ?u=2 를 붙이면 같은 브라우저에서 다른 학생인 것처럼 시연할 수 있다.
+  const guest = (new URLSearchParams(location.search).get('u') || '').replace(/[^A-Za-z0-9]/g, '');
+  const storageKey = 'ch_device' + (guest ? '_' + guest : '');
+  let deviceId;
+  try {
+    deviceId = localStorage.getItem(storageKey);
+    if (!deviceId) {
+      deviceId = CH.randomId();
+      localStorage.setItem(storageKey, deviceId);
+    }
+  } catch (e) {
+    deviceId = CH.randomId(); // 저장소를 못 쓰는 브라우저: 이번 접속 동안만 유지
+  }
+
+  // 입력한 학번·이름은 이 기기에만 기억해 둔다 (다시 입장할 때 다시 적지 않도록)
+  const identityKey = 'ch_identity' + (guest ? '_' + guest : '');
+  function savedIdentity() {
+    try {
+      const v = JSON.parse(localStorage.getItem(identityKey) || 'null');
+      return v && v.studentNo && v.name ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function saveIdentity(identity) {
+    try {
+      localStorage.setItem(identityKey, JSON.stringify(identity));
+    } catch (e) {
+      // 저장하지 못해도 이번 접속에는 지장이 없다
+    }
+  }
+
+  const S = {
+    state: null,
+    slides: [],
+    joined: false,
+    tab: 'ask',
+    scope: 'slide', // 모두의 질문 탭: 현재 슬라이드 / 전체
+    open: new Set(), // 답변을 펼친 질문
+    openSources: new Set(), // 펼친 근거 슬라이드
+    peek: false, // 현재 슬라이드 내용 보기
+    busy: new Set(), // 처리 중인 버튼
+    sending: false,
+    pendingText: null, // 보내는 중인 질문 (답을 기다리는 동안 먼저 보여 준다)
+    suggestions: [],
+    note: null,
+    noteError: null,
+    noteSig: '',
+    noteDot: false,
+    sig: '',
+  };
+  const els = {};
+  let suggestSeq = 0;
+  let suggestTimer = null;
+
+  // ───────────────────────── 데이터 ─────────────────────────
+
+  const clusterById = (id) => S.state.clusters.find((c) => c.id === id);
+  const slideByNo = (no) => S.slides.find((s) => s.no === no);
+  const isLive = () => S.state.session.status === 'live';
+
+  function applyState(st) {
+    const before = S.state && S.state.session.status;
+    S.state = st;
+    if (before === 'idle' && st.session.status === 'live') toast('수업이 시작됐어요. 이제 질문할 수 있어요.');
+    if (before === 'live' && st.session.status === 'ended') {
+      toast('수업이 끝났어요. 복습노트가 준비됐어요.');
+      if (S.tab !== 'note') S.noteDot = true;
+    }
+    const sig = JSON.stringify([st.session, st.joined, st.clusters, st.thread]);
+    if (sig === S.sig) return;
+    S.sig = sig;
+    render();
+    if (S.tab === 'note') loadNote();
+  }
+
+  async function poll() {
+    if (document.hidden || S.sending) return;
+    try {
+      const st = await api(base + '/state?deviceId=' + deviceId);
+      if (!S.joined) {
+        // 입장 전 화면: 입력 중인 학번·이름이 지워지지 않도록 상태 줄만 바꾼다
+        S.state = st;
+        updateJoinStatus();
+      } else if (!st.me) {
+        // 교수 화면에서 데모를 초기화한 경우: 기억해 둔 학번·이름으로 조용히 다시 입장
+        const identity = savedIdentity();
+        if (identity) {
+          await join(identity, true);
+        } else {
+          S.joined = false;
+          S.state = st;
+          renderJoin();
+        }
+      } else {
+        applyState(st);
+      }
+    } catch (e) {
+      // 잠깐 끊긴 것은 다음 주기에 다시 시도
+    }
+  }
+
+  /** identity: { studentNo, name }. 성공하면 true */
+  async function join(identity, silent) {
+    try {
+      const st = await api(base + '/join', { method: 'POST', body: { deviceId, studentNo: identity.studentNo, name: identity.name } });
+      saveIdentity(identity);
+      const first = !S.joined;
+      S.joined = true;
+      if (first) buildMain();
+      S.sig = '';
+      S.note = null;
+      applyState(st);
+      if (silent) toast('수업이 새로 시작되어 다시 입장했어요.');
+      return true;
+    } catch (err) {
+      toast(err.message, 'error');
+      return false;
+    }
+  }
+
+  /** 버튼 동작 공통 처리: 중복 클릭 방지, 서버가 준 최신 상태 반영, 오류 안내 */
+  async function act(key, request) {
+    if (S.busy.has(key)) return null;
+    S.busy.add(key);
+    render();
+    try {
+      const data = await request();
+      if (data && data.state) applyState(data.state);
+      return data;
+    } catch (err) {
+      toast(err.message, 'error');
+      return null;
+    } finally {
+      S.busy.delete(key);
+      render();
+    }
+  }
+
+  const post = (path, body) => api(base + path, { method: 'POST', body: Object.assign({ deviceId }, body) });
+
+  async function sendQuestion() {
+    const text = els.input.value.trim();
+    if (!text || S.sending) return;
+    S.sending = true;
+    S.pendingText = text;
+    S.suggestions = [];
+    S.tab = 'ask';
+    els.input.value = '';
+    growInput();
+    render();
+    scrollToEnd();
+    try {
+      const data = await post('/questions', { text });
+      S.pendingText = null;
+      if (data.result === 'blocked') {
+        els.input.value = text; // 고쳐서 다시 보낼 수 있게 되돌려 놓는다
+        growInput();
+        toast(data.message, 'error');
+        render();
+      } else {
+        applyState(data.state);
+        if (data.result === 'merged') {
+          toast(data.already ? '이미 내 질문에 있는 내용이에요.' : '비슷한 질문이 있어서 같은 묶음에 넣었어요.');
+        }
+        render();
+        scrollToEnd();
+      }
+    } catch (err) {
+      S.pendingText = null;
+      els.input.value = text;
+      growInput();
+      toast(err.message, 'error');
+      render();
+    } finally {
+      S.sending = false;
+      updateComposer();
+    }
+  }
+
+  async function joinCluster(id, fromSuggestion) {
+    const data = await act('join:' + id, () => post('/clusters/' + id + '/join'));
+    if (!data) return;
+    if (fromSuggestion) {
+      els.input.value = '';
+      growInput();
+      S.suggestions = [];
+      S.tab = 'ask';
+    }
+    // 방금 참여한 질문의 답이 바로 보이게 한다
+    if (S.tab === 'ask') {
+      render();
+      scrollToEnd();
+    } else {
+      S.open.add('all:' + id);
+      render();
+    }
+    const c = clusterById(id);
+    if (c && !data.already) toast('나 포함 ' + c.count + '명이 같이 궁금해한 질문이에요.');
+  }
+
+  const sendFeedback = (id, value) => act('fb:' + id, () => post('/clusters/' + id + '/feedback', { value }));
+
+  function requestSuggestions() {
+    clearTimeout(suggestTimer);
+    const text = els.input.value.trim();
+    if (text.length < 2) {
+      S.suggestions = [];
+      renderSuggest();
+      return;
+    }
+    suggestTimer = setTimeout(async () => {
+      const seq = ++suggestSeq;
+      try {
+        const data = await post('/suggest', { text });
+        if (seq !== suggestSeq || els.input.value.trim() !== text) return; // 그 사이 글이 바뀜
+        S.suggestions = data.suggestions.filter((s) => {
+          const c = clusterById(s.id);
+          return !c || !c.joined;
+        });
+        renderSuggest();
+      } catch (e) {
+        // 추천은 보조 기능이라 실패해도 조용히 넘어간다
+      }
+    }, 250);
+  }
+
+  async function loadNote() {
+    try {
+      S.note = await api(base + '/note?deviceId=' + deviceId);
+      S.noteError = null;
+    } catch (err) {
+      S.noteError = err.message;
+    }
+    if (S.tab === 'note') render();
+  }
+
+  // ───────────────────────── 화면 조각 ─────────────────────────
+
+  function countText(c) {
+    if (c.joined) return c.count > 1 ? '이 질문, 나 포함 ' + c.count + '명이 같이 궁금해했어요' : '내가 처음 한 질문이에요';
+    return c.count > 1 ? '이 질문, ' + c.count + '명이 같이 궁금해했어요' : '1명이 질문했어요';
+  }
+
+  function sourceChips(c, sources, where) {
+    if (!sources || !sources.length) return null;
+    const wrap = h('div');
+    const chips = h('div', { class: 'sources' });
+    for (const no of sources) {
+      const slide = slideByNo(no);
+      const key = where + ':' + c.id + ':' + no;
+      const on = S.openSources.has(key);
+      const title = slide ? slide.title : '';
+      chips.append(h('button', {
+        class: 'chip' + (on ? ' on' : ''),
+        'aria-expanded': on ? 'true' : 'false',
+        onclick: () => { if (on) S.openSources.delete(key); else S.openSources.add(key); render(); },
+      }, icon('file', 13), '근거 p.' + no + (title ? ' · ' + (title.length > 16 ? title.slice(0, 16) + '…' : title) : '')));
+      if (on && slide) {
+        const body = slide.text || (slide.bullets || []).join('\n');
+        wrap.append(h('div', { class: 'excerpt' }, h('b', null, 'p.' + no + ' ' + slide.title), body));
+      }
+    }
+    wrap.prepend(chips);
+    return wrap;
+  }
+
+  function feedbackRow(c) {
+    const busy = S.busy.has('fb:' + c.id);
+    const btn = (label, value, primary) => h('button', { class: 'btn sm' + (primary ? ' primary' : ''), disabled: busy, onclick: () => sendFeedback(c.id, value) }, label);
+    if (!c.feedback) return h('div', { class: 'fb' }, btn('이해됐어요', 'understood'), btn('아직 모르겠어요', 'confused'));
+    if (c.feedback === 'understood') return h('div', { class: 'fb' }, h('span', { class: 'fb-state ok' }, icon('check', 15), '이해됐어요로 표시했어요'));
+    if (c.feedback === 'confused') {
+      return h('div', { class: 'fb' }, btn('이제 이해됐어요', 'understood', true), btn('그래도 모르겠어요', 'confused'));
+    }
+    return h('div', { class: 'fb' },
+      h('span', { class: 'fb-state' }, '교수님께 전달했어요. 교수님이 답하면 여기에 표시돼요.'),
+      btn('이제 이해됐어요', 'understood'));
+  }
+
+  /** 질문 묶음의 답변 영역. where 는 같은 답이 여러 곳에 보일 때 펼침 상태를 구분하는 이름 */
+  function answerBlock(c, where) {
+    if (c.status === 'pending') {
+      return h('div', { class: 'answer waiting' }, h('div', { class: 'answer-text typing' }, '강의자료를 찾아 답변을 만들고 있어요'));
+    }
+    if (c.status === 'no_source') {
+      return h('div', { class: 'answer waiting' },
+        h('div', { class: 'answer-head' }, '교수님께 전달됨'),
+        h('div', { class: 'answer-text' }, '강의자료에서 답을 찾지 못했어요. 이 질문은 익명으로 교수님께 전달했어요. 교수님이 답하면 여기에 표시돼요.'));
+    }
+    const a = c.answer;
+    const box = h('div', { class: 'answer' });
+    box.append(h('div', { class: 'answer-head' },
+      a.engine === 'professor'
+        ? h('span', { class: 'prof' }, icon('check', 13), ' 교수님이 확인한 답변')
+        : 'AI 답변 · 강의자료 기반' + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
+    box.append(h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a'));
+
+    const struggling = c.feedback === 'confused' || c.feedback === 'still';
+    const detailKey = 'detail:' + c.id;
+    if (c.detail && (struggling || S.open.has(detailKey))) {
+      box.append(h('div', { class: 'detail' },
+        h('div', { class: 'answer-head' }, '풀어 쓴 설명'),
+        h('div', { class: 'answer-text' }, c.detail.text),
+        sourceChips(c, c.detail.sources, where + ':d')));
+    } else if (struggling) {
+      box.append(h('div', { class: 'detail' }, h('div', { class: 'answer-text typing muted' }, '다른 방식의 설명을 만들고 있어요')));
+    } else if (c.detail && !c.joined) {
+      box.append(h('div', { class: 'fb' }, h('button', { class: 'btn ghost sm', onclick: () => { S.open.add(detailKey); render(); } }, '풀어 쓴 설명도 보기')));
+    }
+    if (c.joined) box.append(feedbackRow(c));
+    return box;
+  }
+
+  /** 다른 학생들의 질문 카드: 답변 보기 / 나도 궁금해요 */
+  function questionCard(c, where) {
+    const open = S.open.has(where + ':' + c.id);
+    const card = h('div', { class: 'faq' + (c.count > 1 ? '' : ' plain') });
+    card.append(
+      h('div', { class: 'faq-count' }, icon('users', 14), countText(c)),
+      h('div', { class: 'faq-q' }, h('span', { class: 'q' }, c.question), h('span', { class: 'page-tag' }, 'p.' + c.slideNo)));
+    const actions = h('div', { class: 'faq-actions' });
+    actions.append(h('button', {
+      class: 'btn sm',
+      'aria-expanded': open ? 'true' : 'false',
+      onclick: () => { const k = where + ':' + c.id; if (open) S.open.delete(k); else S.open.add(k); render(); },
+    }, open ? '답변 접기' : '답변 보기'));
+    if (c.joined) actions.append(h('span', { class: 'joined-mark' }, icon('check', 15), '내 질문에 있어요'));
+    else actions.append(h('button', { class: 'btn primary sm', disabled: S.busy.has('join:' + c.id) || !isLive(), onclick: () => joinCluster(c.id, false) }, '나도 궁금해요'));
+    card.append(actions);
+    if (open) card.append(answerBlock(c, where));
+    return card;
+  }
+
+  function slideStrip() {
+    const st = S.state;
+    const status = st.session.status;
+    if (status !== 'live') {
+      return h('div', { class: 'slide-strip', style: 'cursor:default' },
+        h('span', { class: 'pill' + (status === 'ended' ? ' ended' : '') }, status === 'ended' ? '복습 모드' : '수업 전'),
+        h('span', { class: 'muted' }, status === 'ended' ? '수업이 끝났어요. 복습노트 탭에서 오늘 질문과 답변을 볼 수 있어요.' : '교수님이 수업을 시작하면 질문할 수 있어요. 잠시만 기다려 주세요.'));
+    }
+    const slide = slideByNo(st.session.currentSlide);
+    const strip = h('button', { class: 'slide-strip', 'aria-expanded': S.peek ? 'true' : 'false', onclick: () => { S.peek = !S.peek; render(); } },
+      h('span', { class: 'muted' }, '지금'),
+      h('b', null, 'p.' + st.session.currentSlide),
+      h('span', { style: 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, slide ? slide.title : ''),
+      icon(S.peek ? 'x' : 'down', 15));
+    if (!S.peek || !slide) return strip;
+    const lines = slide.bullets && slide.bullets.length ? slide.bullets : (slide.text || '').split('\n').filter(Boolean).slice(0, 8);
+    return [strip, h('div', { class: 'slide-peek' }, h('b', null, slide.title), h('ul', null, lines.map((l) => h('li', null, l))))];
+  }
+
+  function renderAsk() {
+    const st = S.state;
+    const out = [slideStrip()];
+
+    // 아직 내가 참여하지 않은 질문 중 많이 나온 것
+    const others = st.clusters.filter((c) => !c.joined);
+    const onSlide = isLive() ? others.filter((c) => c.slideNo === st.session.currentSlide) : [];
+    const pool = onSlide.length ? onSlide : others;
+    const top = pool.slice().sort((a, b) => b.count - a.count || b.createdAt - a.createdAt).slice(0, 3);
+    if (top.length) {
+      out.push(h('div', { class: 'section-label' }, onSlide.length ? '이 슬라이드에서 많이 한 질문' : '지금 가장 많이 한 질문'));
+      out.push(top.map((c) => questionCard(c, 'faq')));
+    }
+
+    out.push(h('div', { class: 'section-label' }, '내 질문'));
+    if (!st.thread.length && !S.pendingText) {
+      out.push(st.session.status === 'idle'
+        ? h('div', { class: 'empty' }, h('b', null, '수업이 시작되기를 기다리고 있어요'), '교수님이 수업을 시작하면 이 화면에서 바로 질문할 수 있어요. 새로 고치지 않아도 돼요.')
+        : st.session.status === 'ended'
+          ? h('div', { class: 'empty' }, h('b', null, '수업이 끝났어요'), '질문은 수업 중에만 받아요. 다른 학생들의 질문과 답변은 "모두의 질문"과 "복습노트"에서 볼 수 있어요.')
+          : h('div', { class: 'empty' }, h('b', null, '궁금한 점을 아래에 적어 보세요'), '비슷한 질문이 이미 있으면 알려 드려요. 다른 학생과 교수님은 누가 질문했는지 알 수 없어요.'));
+    }
+    for (const entry of st.thread) {
+      const c = clusterById(entry.clusterId);
+      if (!c) continue;
+      const turn = h('div', { class: 'turn' });
+      turn.append(h('div', { class: 'bubble me' }, entry.kind === 'join' ? h('span', { class: 'tag' }, '나도 궁금해요') : null, entry.text));
+      if (c.count > 1) turn.append(h('div', { class: 'sys-note' }, countText(c) + (entry.reused ? ' · 답변 재사용' : '')));
+      turn.append(answerBlock(c, 'me'));
+      out.push(turn);
+    }
+    if (S.pendingText) {
+      out.push(h('div', { class: 'turn' },
+        h('div', { class: 'bubble me' }, S.pendingText),
+        h('div', { class: 'answer waiting' }, h('div', { class: 'answer-text typing' }, '강의자료를 찾아 답변을 만들고 있어요'))));
+    }
+    return out;
+  }
+
+  function renderAll() {
+    const st = S.state;
+    const cur = st.session.currentSlide;
+    const scopeBtn = (value, label) => h('button', { class: 'chip' + (S.scope === value ? ' on' : ''), onclick: () => { S.scope = value; render(); } }, label);
+    const list = st.clusters
+      .filter((c) => S.scope === 'all' || !isLive() || c.slideNo === cur)
+      .sort((a, b) => b.count - a.count || b.createdAt - a.createdAt);
+    const out = [];
+    if (isLive()) out.push(h('div', { class: 'row' }, scopeBtn('slide', '현재 슬라이드 p.' + cur), scopeBtn('all', '전체')));
+    if (!list.length) {
+      out.push(h('div', { class: 'empty' }, h('b', null, '아직 질문이 없어요'), S.scope === 'slide' && isLive() ? '이 슬라이드에서는 아직 아무도 질문하지 않았어요.' : '첫 질문을 남겨 보세요.'));
+    } else {
+      out.push(list.map((c) => questionCard(c, 'all')));
+    }
+    return out;
+  }
+
+  function noteItem(it) {
+    const box = h('div', { class: 'note-item' },
+      h('div', { class: 'q' }, it.myText),
+      h('div', { class: 'meta' }, 'p.' + it.slideNo + ' ' + it.slideTitle + (it.count > 1 ? ' · ' + it.count + '명이 같이 궁금해함' : '')));
+    if (it.status === 'answered') {
+      const a = h('div', { class: 'answer' },
+        h('div', { class: 'answer-head' }, it.answerBy === 'professor' ? h('span', { class: 'prof' }, '교수님이 확인한 답변') : '답변'),
+        h('div', { class: 'answer-text' }, it.answer));
+      if (it.detail) a.append(h('div', { class: 'detail' }, h('div', { class: 'answer-head' }, '풀어 쓴 설명'), h('div', { class: 'answer-text' }, it.detail)));
+      if (it.sources.length) a.append(h('div', { class: 'tiny muted', style: 'margin-top:6px' }, '근거: ' + it.sources.map((p) => 'p.' + p).join(', ')));
+      box.append(a);
+    } else {
+      box.append(h('div', { class: 'meta', style: 'margin-top:6px' }, it.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에 없는 내용이라 교수님께 전달됐어요.'));
+    }
+    return box;
+  }
+
+  function renderNote() {
+    if (S.noteError) return h('div', { class: 'notice-bar error' }, S.noteError);
+    if (!S.note) return h('div', { class: 'empty' }, '복습노트를 만드는 중…');
+    const n = S.note;
+    const lec = n.lecture;
+    const out = [];
+    out.push(h('div', { class: 'note-head' },
+      h('h2', null, (lec.week ? lec.week + '주차 ' : '') + '나의 복습노트'),
+      h('p', { class: 'small muted' }, n.ready ? '수업이 끝나 복습노트가 완성됐어요.' : '수업이 끝나면 최종본이 돼요. 지금까지의 내용을 미리 볼 수 있어요.')));
+    out.push(h('div', { class: 'row' },
+      h('button', { class: 'btn sm', onclick: async () => toast((await copyText(n.text)) ? '복습노트를 복사했어요.' : '복사하지 못했어요.') }, icon('copy', 15), '텍스트 복사'),
+      h('button', { class: 'btn sm', onclick: () => downloadText('복습노트_' + lec.courseName + (lec.week ? '_' + lec.week + '주차' : '') + '.txt', n.text) }, icon('download', 15), '파일로 저장')));
+    out.push(h('div', { class: 'note-guide' }, h('b', { class: 'tiny', style: 'display:block;margin-bottom:2px' }, n.guide.by === 'claude' ? 'AI 복습 안내' : '복습 안내'), n.guide.text));
+    const section = (title, items) => {
+      if (!items.length) return;
+      out.push(h('div', { class: 'section-label' }, title));
+      out.push(items.map(noteItem));
+    };
+    section('내가 한 질문', n.asked);
+    section('같이 궁금해한 질문', n.joined);
+    section('우리 반이 많이 한 질문', n.classTop);
+    return out;
+  }
+
+  // ───────────────────────── 화면 그리기 ─────────────────────────
+
+  function renderSuggest() {
+    if (!S.suggestions.length) {
+      clear(els.suggest);
+      els.suggest.hidden = true;
+      return;
+    }
+    els.suggest.hidden = false;
+    clear(els.suggest,
+      h('div', { class: 'suggest-title' }, '비슷한 질문이 이미 있어요. 누르면 바로 답을 볼 수 있어요.'),
+      S.suggestions.map((s) => h('button', { class: 'suggest-item', onclick: () => joinCluster(s.id, true) },
+        h('span', { class: 'count' }, icon('users', 13), s.count + '명'),
+        h('span', { class: 'q' }, s.question),
+        h('span', { class: 'go' }, '나도 궁금해요'))));
+  }
+
+  function updateComposer() {
+    // 질문은 수업 중에만 보낼 수 있다: 시작 전과 종료 후에는 잠근다 (서버도 같은 규칙으로 막는다)
+    const status = S.state ? S.state.session.status : 'idle';
+    const waiting = status !== 'live';
+    els.input.disabled = waiting;
+    els.input.placeholder = status === 'live' ? '익명으로 질문하기' : status === 'ended' ? '수업이 끝나 질문을 받지 않아요' : '수업이 시작되면 질문할 수 있어요';
+    els.send.disabled = waiting || S.sending || !els.input.value.trim();
+  }
+
+  function growInput() {
+    els.input.style.height = 'auto';
+    els.input.style.height = Math.min(els.input.scrollHeight, 110) + 'px';
+    updateComposer();
+  }
+
+  function scrollToEnd() {
+    requestAnimationFrame(() => { els.main.scrollTop = els.main.scrollHeight; });
+  }
+
+  function render() {
+    if (!S.joined || !S.state) return;
+    const st = S.state;
+    const lec = st.lecture;
+    const status = st.session.status;
+    document.title = lectureLine(lec) + ' · Class Helper';
+
+    clear(els.top,
+      h('div', { class: 'title' }, courseLine(lec) + ' · ' + lectureLine(lec)),
+      h('div', { class: 'sub' },
+        h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status]),
+        h('span', null, st.me.nickname),
+        h('span', null, '· 입장 ' + st.joined + '명')));
+
+    const tab = (id, label, ic) => h('button', {
+      class: 'tab' + (S.tab === id ? ' on' : ''), role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false',
+      onclick: () => {
+        S.tab = id;
+        if (id === 'note') { S.noteDot = false; loadNote(); }
+        render();
+        els.main.scrollTop = 0;
+      },
+    }, icon(ic, 16), ' ' + label, id === 'note' && S.noteDot ? h('span', { class: 'dot', 'aria-label': '새 내용' }) : null);
+    clear(els.tabs, tab('ask', '질문하기', 'chat'), tab('all', '모두의 질문', 'users'), tab('note', '복습노트', 'note'));
+
+    const keep = els.main.scrollTop;
+    clear(els.main, S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
+    els.main.scrollTop = keep;
+    els.composer.hidden = S.tab === 'note';
+    renderSuggest();
+    updateComposer();
+  }
+
+  function buildMain() {
+    els.top = h('header', { class: 's-top' });
+    els.tabs = h('nav', { class: 'tabs', role: 'tablist' });
+    els.main = h('main', { class: 's-main' });
+    els.suggest = h('div', { class: 'suggest', hidden: true });
+    els.input = h('textarea', { rows: '1', maxlength: '300', placeholder: '익명으로 질문하기', 'aria-label': '질문 입력' });
+    els.send = h('button', { class: 'send', 'aria-label': '질문 보내기', disabled: true, onclick: sendQuestion }, icon('send', 19));
+    els.composer = h('footer', { class: 'composer' },
+      els.suggest,
+      h('div', { class: 'composer-row' }, els.input, els.send),
+      h('div', { class: 'composer-hint' }, icon('lock', 12), ' 다른 학생과 교수님께는 닉네임으로만 보여요'));
+    els.input.addEventListener('input', () => { growInput(); requestSuggestions(); });
+    els.input.addEventListener('keydown', (e) => {
+      // 한글 조합 중(isComposing)의 Enter 는 글자 확정이므로 보내지 않는다
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        sendQuestion();
+      }
+    });
+    clear(app, els.top, els.tabs, els.main, els.composer);
+  }
+
+  /** 입장 화면의 상태 줄(수업 중 · N명 입장)만 새로 그린다 */
+  function updateJoinStatus() {
+    if (!els.joinStatus || !S.state) return;
+    const status = S.state.session.status;
+    clear(els.joinStatus,
+      h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status]),
+      h('span', { class: 'small muted', style: 'margin-left:8px' }, '지금 ' + S.state.joined + '명 입장'));
+  }
+
+  function renderJoin() {
+    const lec = S.state.lecture;
+    const remembered = savedIdentity() || { studentNo: '', name: '' };
+    document.title = lectureLine(lec) + ' · Class Helper';
+
+    const noInput = h('input', { class: 'input', id: 'join-no', inputmode: 'numeric', autocomplete: 'off', maxlength: '10', placeholder: '20221234', value: remembered.studentNo });
+    const nameInput = h('input', { class: 'input', id: 'join-name', autocomplete: 'name', maxlength: '20', placeholder: '홍길동', value: remembered.name });
+    const error = h('p', { class: 'small', style: 'color:var(--danger);min-height:1.2em', role: 'alert' });
+    const button = h('button', { class: 'btn primary block', type: 'submit', style: 'min-height:48px;font-size:16px' }, '입장하기');
+    const form = h('form', { style: 'display:flex;flex-direction:column;gap:10px', novalidate: true },
+      h('label', { class: 'field', for: 'join-no' }, h('span', null, '학번'), noInput),
+      h('label', { class: 'field', for: 'join-name' }, h('span', null, '이름'), nameInput),
+      error,
+      button);
+    [noInput, nameInput].forEach((el) => el.addEventListener('input', () => { error.textContent = ''; }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const studentNo = noInput.value.replace(/[^0-9]/g, '');
+      const name = nameInput.value.replace(/\s+/g, ' ').trim();
+      if (!/^[0-9]{6,10}$/.test(studentNo)) {
+        error.textContent = '학번은 숫자 6~10자리로 입력해 주세요.';
+        noInput.focus();
+        return;
+      }
+      if (name.length < 2) {
+        error.textContent = '이름을 입력해 주세요.';
+        nameInput.focus();
+        return;
+      }
+      button.disabled = true;
+      const ok = await join({ studentNo, name }, false);
+      if (!ok) button.disabled = false;
+    });
+
+    els.joinStatus = h('div');
+    clear(app, h('div', { class: 'join' },
+      h('div', { class: 'brand' }, 'Class Helper'),
+      h('div', null,
+        h('h1', null, lectureLine(lec)),
+        h('p', { class: 'muted', style: 'margin-top:4px' }, courseLine(lec) + (lec.professor ? ' · ' + lec.professor : ''))),
+      els.joinStatus,
+      form,
+      h('div', { class: 'join-points' },
+        h('div', null, icon('check', 16), '질문은 "조용한 펭귄 42" 같은 임시 닉네임으로 올라가요. 다른 학생과 교수님은 누가 썼는지 알 수 없어요.'),
+        h('div', null, icon('lock', 16), '학번과 이름은 서버에만 보관해요. 욕설·비방 같은 부적절한 글이 올라온 경우에만 관리자가 작성자를 확인할 수 있고, 확인할 때마다 기록이 남아요.'))));
+    updateJoinStatus();
+  }
+
+  async function init() {
+    try {
+      const [st, slideData] = await Promise.all([api(base + '/state?deviceId=' + deviceId), api(base + '/slides')]);
+      S.slides = slideData.slides;
+      if (st.me) {
+        S.joined = true;
+        buildMain();
+        applyState(st);
+      } else {
+        S.state = st;
+        renderJoin();
+      }
+      setInterval(poll, 2000);
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    } catch (err) {
+      clear(app, h('div', { class: 'join' },
+        h('div', { class: 'brand' }, 'Class Helper'),
+        h('h1', null, '입장할 수 없어요'),
+        h('p', { class: 'notice-bar error' }, err.message),
+        h('a', { class: 'btn block', href: '/' }, '입장 코드 다시 입력하기')));
+    }
+  }
+
+  init();
+})();
