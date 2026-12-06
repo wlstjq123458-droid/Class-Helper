@@ -14,6 +14,13 @@
     data: null, // 선택한 강의의 질문 목록
     audit: [],
     openMembers: new Set(), // 참여 학생 목록을 펼친 질문
+    logs: null, // 동작 기록 { enabled, keepDays, dates, date, total, entries }
+    logDate: '',
+    logType: '',
+    tab: sessionStorage.getItem('ch_admin_tab') || 'questions',
+    accounts: null, // 로그인 계정 목록 (비밀번호는 서버에서도 내려오지 않는다)
+    minPassword: 4,
+    usage: null, // 토큰 사용량
   };
 
   /** 관리자 API 호출. 로그인이 풀렸으면 로그인 화면으로 돌아간다. */
@@ -148,6 +155,91 @@
     });
   }
 
+  // ───────────────────────── 동작 기록 ─────────────────────────
+
+  const LOG_TYPES = [['', '전체'], ['question', '질문'], ['ai', 'AI 호출'], ['student', '학생 로그인·입장'], ['professor', '교수 로그인'], ['session', '수업 시작·종료'], ['feedback', '반응'],
+    ['lecture', '강의자료'], ['course', '강의'], ['eclass', 'e-Class'], ['admin', '관리자'], ['request', '요청 오류'], ['server', '서버']];
+  const LOG_NAMES = {
+    question: '질문', 'question.metoo': '나도 궁금해요', 'ai.call': 'AI 호출', 'ai.error': 'AI 오류', 'student.join': '입장', feedback: '반응',
+    'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
+    'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
+    'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
+    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제',
+    'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
+  };
+  const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
+  const two = (n) => String(n).padStart(2, '0');
+  const clock = (ms) => { const d = new Date(ms); return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); };
+
+  /** 기록 한 줄을 사람이 읽기 쉬운 글로 */
+  function logText(e) {
+    if (e.type === 'question') {
+      const how = { answered: 'AI가 답함', merged: '비슷한 질문에 묶음(답 재사용)', no_source: '자료에서 못 찾음 → 교수에게', blocked: '받지 않음', reset: '처리 중 초기화됨' }[e.result] || e.result;
+      const top = e.search && e.search[0];
+      return [
+        e.text ? '"' + e.text + '"' : '(내용은 기록하지 않음)',
+        '→ ' + how + (e.why ? ' (' + (WHY[e.why] || e.why) + ')' : ''),
+        top ? '· 검색 1위 p.' + top.p + ' (단어 일치 ' + top.words + ', 범위 ' + Math.round(top.cover * 100) + '%)' : e.result === 'blocked' ? '' : '· 검색 결과 없음',
+        e.similarity ? '· 유사도 ' + e.similarity : '',
+        e.tokens ? '· 토큰 ' + e.tokens : '',
+        e.ms != null ? '· ' + e.ms + 'ms' : '',
+        e.simulated ? '· 가상 학생' : '',
+      ].filter(Boolean).join(' ');
+    }
+    if (e.type === 'ai.call') {
+      const kind = { answer: '첫 답변', detail: '풀어 쓴 설명', note: '복습 안내문' }[e.kind] || e.kind;
+      const t = e.tokens || {};
+      return kind + ' · ' + (e.engine === 'claude' ? 'Claude' + (e.model ? ' ' + e.model : '') : '모의 엔진') + ' · 토큰 ' + (t.total || 0) + ' (입력 ' + (t.input || 0) + ' / 출력 ' + (t.output || 0) + (t.estimated ? ', 추정' : '') + ')'
+        + (e.found === false ? ' · 자료에 없다고 답함' : '') + (e.fallback ? ' · Claude 실패 후 모의 엔진: ' + e.fallback : '');
+    }
+    if (e.type === 'student.join') return '학생 ' + e.student + (e.again ? ' 다시 입장' : ' 입장') + ' · 지금 ' + e.joined + '명';
+    if (e.type === 'feedback') return '학생 ' + e.student + ' · ' + e.cluster + ' · ' + ({ understood: '이해됐어요', confused: '아직 모르겠어요', still: '그래도 모르겠어요 → 교수에게' }[e.value] || e.value);
+    if (e.type.startsWith('session.')) return (e.title || '') + ' · 입장 ' + e.joined + '명 · 질문 ' + e.questions + '건';
+    if (e.type === 'lecture.create') return '"' + e.title + '" · ' + e.slides + '쪽' + (e.emptySlides ? ' (글 없는 쪽 ' + e.emptySlides + ')' : '') + ' · ' + (e.source === 'pdf' ? 'PDF' : '직접 입력');
+    if (e.type === 'request.fail' || e.type === 'server.error') return [e.method, e.path, e.status, e.message].filter((v) => v != null).join(' · ');
+    if (e.type === 'admin.account.add' || e.type === 'admin.account.remove') return ({ professor: '교수', student: '학생' }[e.role] || '') + ' 계정';
+    const rest = Object.entries(e).filter(([k, v]) => !['at', 'type', 'lecture'].includes(k) && v != null);
+    return rest.map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).join(' · ');
+  }
+
+  function logSection() {
+    const L = A.logs;
+    if (!L) return h('div', { class: 'card' }, h('p', { class: 'muted small' }, '불러오는 중…'));
+    if (!L.enabled) return h('div', { class: 'card' }, h('p', { class: 'muted small' }, '동작 기록이 꺼져 있어요. (.env 의 LOGS=off 를 지우고 서버를 다시 켜면 켜져요.)'));
+    const dates = L.dates.includes(L.date) ? L.dates : [L.date].concat(L.dates);
+    const dateSelect = h('select', { class: 'input', style: 'max-width:160px', 'aria-label': '날짜', onchange: (e) => { A.logDate = e.target.value; loadLogs(); } },
+      dates.map((d) => { const o = h('option', { value: d }, d); if (d === L.date) o.selected = true; return o; }));
+    const typeSelect = h('select', { class: 'input', style: 'max-width:180px', 'aria-label': '종류', onchange: (e) => { A.logType = e.target.value; loadLogs(); } },
+      LOG_TYPES.map(([value, label]) => { const o = h('option', { value }, label); if (value === A.logType) o.selected = true; return o; }));
+    const bad = (e) => e.type === 'server.error' || e.type === 'ai.error' || e.type === 'request.fail' || (e.type === 'question' && e.result === 'no_source');
+    return h('div', { class: 'card' },
+      h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
+        dateSelect, typeSelect,
+        h('span', { class: 'small muted' }, L.total + '건' + (L.total > L.entries.length ? ' 중 최근 ' + L.entries.length + '건' : '')),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', onclick: loadLogs }, icon('refresh', 15), '새로 고침')),
+      L.entries.length
+        ? h('div', { style: 'overflow:auto;max-height:520px' }, h('table', { class: 't' },
+            h('thead', null, h('tr', null, h('th', null, '시각'), h('th', null, '종류'), h('th', null, '강의자료'), h('th', null, '내용'))),
+            h('tbody', null, L.entries.map((e) => h('tr', null,
+              h('td', { class: 'mono', style: 'white-space:nowrap' }, clock(e.at)),
+              h('td', { style: 'white-space:nowrap' + (bad(e) ? ';color:var(--danger);font-weight:700' : '') }, LOG_NAMES[e.type] || e.type),
+              h('td', { class: 'mono' }, e.lecture || ''),
+              h('td', { style: 'word-break:break-word' }, logText(e)))))))
+        : h('p', { class: 'muted small' }, '이 날짜·종류의 기록이 없어요.'),
+      h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '기록에는 학번·이름·접속 주소·비밀값을 남기지 않아요. 학생은 내부 번호로만 적히고, 필터에 걸린 글은 내용 없이 남아요. 파일은 서버의 data/logs 폴더에 날짜별로 있고 ' + L.keepDays + '일 뒤에 지워져요.'));
+  }
+
+  async function loadLogs() {
+    try {
+      A.logs = await adminApi('/api/admin/logs?limit=300' + (A.logDate ? '&date=' + A.logDate : '') + (A.logType ? '&type=' + A.logType : ''));
+      A.logDate = A.logs.date;
+      render();
+    } catch (err) {
+      if (A.token) toast(err.message, 'error');
+    }
+  }
+
   // ───────────────────────── 화면 ─────────────────────────
 
   function memberRow(cluster, member, isAuthor) {
@@ -178,8 +270,166 @@
         open ? others.map((m) => memberRow(c, m, false)) : null));
   }
 
-  function render() {
-    clear(topActions, h('button', { class: 'btn sm', onclick: logout }, '로그아웃'));
+  // ───────────────────────── 계정 ─────────────────────────
+
+  const ROLE_NAME = { professor: '교수', student: '학생' };
+  const dayText = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–');
+
+  // 계정 추가 칸은 한 번만 만들어 두고 다시 붙인다 (다른 목록이 새로 그려져도 입력하던 글이 지워지지 않게)
+  const accountForm = (function () {
+    const role = h('select', { class: 'input', 'aria-label': '역할' }, h('option', { value: 'student' }, '학생'), h('option', { value: 'professor' }, '교수'));
+    const id = h('input', { class: 'input', maxlength: '20', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': '아이디' });
+    const name = h('input', { class: 'input', maxlength: '20', autocomplete: 'off', placeholder: '이름', 'aria-label': '이름' });
+    const password = h('input', { class: 'input', type: 'password', maxlength: '100', autocomplete: 'new-password', placeholder: '비밀번호', 'aria-label': '비밀번호' });
+    const error = h('p', { class: 'small', style: 'color:var(--danger);min-height:1.2em;margin-top:6px', role: 'alert' });
+    const button = h('button', { class: 'btn primary', type: 'submit' }, '계정 추가');
+    const hint = () => { id.placeholder = role.value === 'student' ? '학번 (숫자 6~10자리)' : '아이디 (영문·숫자 3~20자)'; id.inputMode = role.value === 'student' ? 'numeric' : 'text'; };
+    role.addEventListener('change', hint);
+    hint();
+    const form = h('form', { novalidate: true },
+      h('div', { class: 'form-grid' },
+        h('label', { class: 'field' }, h('span', null, '역할'), role),
+        h('label', { class: 'field' }, h('span', null, '아이디'), id),
+        h('label', { class: 'field' }, h('span', null, '이름'), name),
+        h('label', { class: 'field' }, h('span', null, '비밀번호'), password)),
+      error,
+      h('div', { class: 'row', style: 'margin-top:4px' }, button));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      error.textContent = '';
+      button.disabled = true;
+      try {
+        A.accounts = (await adminApi('/api/admin/accounts', { method: 'POST', body: { role: role.value, id: id.value, name: name.value, password: password.value } })).accounts;
+        toast(ROLE_NAME[role.value] + ' 계정을 추가했어요.');
+        id.value = '';
+        name.value = '';
+        password.value = '';
+        render();
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return form;
+  })();
+
+  async function removeAccount(account) {
+    if (!confirm(ROLE_NAME[account.role] + ' 계정 "' + account.id + '"을(를) 지울까요? 이 계정으로 로그인해 있던 사람은 바로 로그아웃돼요.')) return;
+    try {
+      A.accounts = (await adminApi('/api/admin/accounts/' + account.role + '/' + encodeURIComponent(account.id), { method: 'DELETE' })).accounts;
+      toast('계정을 지웠어요.');
+      render();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function accountsSection() {
+    const list = A.accounts;
+    return [
+      h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '시연용 로그인 계정이에요. 학번과 이름은 실제 학생 정보가 아닌 가상 값으로 만들어 주세요. 비밀번호는 되돌릴 수 없는 형태로만 저장해서 여기서도 볼 수 없어요. 잊었다면 계정을 지우고 다시 만들어요.'),
+      h('h2', { style: 'margin-bottom:8px' }, '등록된 계정'),
+      h('div', { class: 'card' },
+        !list ? h('p', { class: 'muted small' }, '불러오는 중…')
+          : list.length
+            ? h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
+                h('thead', null, h('tr', null, h('th', null, '역할'), h('th', null, '아이디'), h('th', null, '이름'), h('th', null, '구분'), h('th', null, '만든 때'), h('th', null, '마지막 로그인'), h('th', null, ''))),
+                h('tbody', null, list.map((a) => h('tr', null,
+                  h('td', null, h('span', { class: 'pill' + (a.role === 'professor' ? ' ended' : '') }, ROLE_NAME[a.role])),
+                  h('td', { class: 'mono' }, a.id),
+                  h('td', null, a.name),
+                  h('td', { class: 'small' }, a.source === 'env' ? '기본 계정 (.env)' : '추가한 계정'),
+                  h('td', { class: 'small', style: 'white-space:nowrap' }, a.source === 'env' ? '–' : dayText(a.createdAt)),
+                  h('td', { class: 'small', style: 'white-space:nowrap' }, a.source === 'env' ? '–' : dayText(a.lastLoginAt)),
+                  h('td', null, a.source === 'env'
+                    ? h('span', { class: 'tiny muted' }, '.env 에서 변경')
+                    : h('button', { class: 'btn danger sm', 'aria-label': a.id + ' 계정 삭제', onclick: () => removeAccount(a) }, icon('trash', 15))))))))
+            : h('p', { class: 'muted small' }, '등록된 계정이 없어요. 계정이 없는 역할은 로그인 없이 화면이 열려요.')),
+      h('h2', { style: 'margin:22px 0 8px' }, '계정 추가'),
+      h('div', { class: 'card' },
+        h('p', { class: 'muted small', style: 'margin-bottom:10px' }, '학생 아이디는 학번처럼 쓰여서 숫자 6~10자리여야 해요. 비밀번호는 ' + A.minPassword + '자 이상이에요.'),
+        accountForm),
+    ];
+  }
+
+  async function loadAccounts() {
+    try {
+      const data = await adminApi('/api/admin/accounts');
+      A.accounts = data.accounts;
+      A.minPassword = data.minPassword || A.minPassword;
+      render();
+    } catch (err) {
+      if (A.token) toast(err.message, 'error');
+    }
+  }
+
+  // ───────────────────────── 토큰 사용량 ─────────────────────────
+
+  const num = (n) => Math.round(n || 0).toLocaleString('ko-KR');
+  const usd = (n) => '$' + (n || 0).toFixed(n >= 1 ? 2 : 4);
+
+  function usageSection() {
+    const u = A.usage;
+    if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
+    const r = u.real;
+    const kinds = [['answer', '첫 답변'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문']];
+    const stat = (label, value, sub) => h('div', { class: 'card', style: 'flex:1;min-width:170px' },
+      h('div', { class: 'small muted' }, label),
+      h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),
+      sub ? h('div', { class: 'tiny muted', style: 'margin-top:2px' }, sub) : null);
+    const model = u.engine.engine === 'claude' ? u.engine.model : '모의 엔진';
+    return [
+      h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
+        h('span', { class: 'small muted' }, '지금 AI 엔진: ', h('b', null, model), ' · 동작 기록에 남아 있는 최근 ' + u.logs.keepDays + '일의 AI 호출을 더한 값이에요.'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', onclick: loadUsage }, icon('refresh', 15), '새로 고침')),
+      h('div', { class: 'row wrap', style: 'align-items:stretch;gap:12px' },
+        stat('실제 사용 토큰 (Claude)', num(r.total), '입력 ' + num(r.input) + ' · 출력 ' + num(r.output)),
+        stat('Claude 호출', num(r.calls) + '회', r.calls ? '호출당 평균 ' + num(r.total / r.calls) + ' 토큰' : '아직 호출이 없어요'),
+        stat('예상 비용', r.calls ? usd(r.cost) : '–', r.costKnown ? '공개 가격표 기준 어림값' : '가격을 모르는 모델이 섞여 있어요'),
+        stat('모의 엔진 호출', num(u.mock.calls) + '회', '실제 토큰은 쓰지 않아요 (추정 ' + num(u.mock.total) + ')')),
+      h('h2', { style: 'margin:22px 0 8px' }, '종류별 (Claude)'),
+      h('div', { class: 'card' }, h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
+        h('thead', null, h('tr', null, h('th', null, '종류'), h('th', { class: 'num' }, '호출'), h('th', { class: 'num' }, '입력'), h('th', { class: 'num' }, '출력'), h('th', { class: 'num' }, '합계'), h('th', { class: 'num' }, '호출당 평균'), h('th', { class: 'num' }, '비중'))),
+        h('tbody', null, kinds.map(([key, label]) => {
+          const k = r.byKind[key] || { calls: 0, input: 0, output: 0, total: 0 };
+          return h('tr', null, h('td', null, label), h('td', { class: 'num' }, num(k.calls)), h('td', { class: 'num' }, num(k.input)), h('td', { class: 'num' }, num(k.output)), h('td', { class: 'num' }, num(k.total)),
+            h('td', { class: 'num' }, k.calls ? num(k.total / k.calls) : '–'), h('td', { class: 'num' }, r.total ? Math.round((k.total / r.total) * 100) + '%' : '–'));
+        }))))),
+      h('h2', { style: 'margin:22px 0 8px' }, '날짜별'),
+      h('div', { class: 'card' }, u.days.length
+        ? h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
+            h('thead', null, h('tr', null, h('th', null, '날짜'), h('th', { class: 'num' }, 'Claude 호출'), h('th', { class: 'num' }, '입력'), h('th', { class: 'num' }, '출력'), h('th', { class: 'num' }, '합계'), h('th', { class: 'num' }, '예상 비용'), h('th', { class: 'num' }, '모의 엔진 호출'))),
+            h('tbody', null, u.days.map((d) => h('tr', null, h('td', { class: 'mono' }, d.date), h('td', { class: 'num' }, num(d.calls)), h('td', { class: 'num' }, num(d.input)), h('td', { class: 'num' }, num(d.output)), h('td', { class: 'num' }, num(d.total)), h('td', { class: 'num' }, d.calls ? usd(d.cost) : '–'), h('td', { class: 'num' }, num(d.mockCalls)))))))
+        : h('p', { class: 'muted small' }, '아직 기록된 AI 호출이 없어요.')),
+      h('h2', { style: 'margin:22px 0 8px' }, '강의자료별 누적'),
+      h('div', { class: 'card' },
+        h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
+          h('thead', null, h('tr', null, h('th', null, '강의자료'), h('th', { class: 'num' }, '입장'), h('th', { class: 'num' }, '질문'), h('th', { class: 'num' }, '묶음'), h('th', { class: 'num' }, 'AI 호출'), h('th', { class: 'num' }, '토큰'), h('th', { class: 'num' }, '질문당 토큰'))),
+          h('tbody', null, u.lectures.map((l) => h('tr', null,
+            h('td', null, l.course + ' · ' + l.title, ' ', h('span', { class: 'mono tiny muted' }, l.code)),
+            h('td', { class: 'num' }, num(l.joined)), h('td', { class: 'num' }, num(l.questions)), h('td', { class: 'num' }, num(l.clusters)), h('td', { class: 'num' }, num(l.aiCalls)),
+            h('td', { class: 'num' }, num(l.tokens) + (l.estimated ? ' *' : '')),
+            h('td', { class: 'num' }, l.questions ? num(l.tokens / l.questions) : '–')))))),
+        h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '* 모의 엔진의 추정 토큰이 섞인 값이에요. 강의자료별 누적은 그 자료에서 "데모 초기화"를 누르면 0으로 돌아가요. 질문당 토큰이 작을수록 비슷한 질문을 묶어 답을 재사용한 효과가 큰 거예요.')),
+    ];
+  }
+
+  async function loadUsage() {
+    try {
+      A.usage = await adminApi('/api/admin/usage');
+      render();
+    } catch (err) {
+      if (A.token) toast(err.message, 'error');
+    }
+  }
+
+  // ───────────────────────── 화면 틀 ─────────────────────────
+
+  const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['logs', '동작 기록']];
+
+  function questionsSection() {
     const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '강의 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },
       A.lectures.map((l) => {
         const o = h('option', { value: l.code }, courseLine(l) + ' · ' + lectureLine(l) + ' (질문 ' + l.questions + '건)');
@@ -187,7 +437,7 @@
         return o;
       }));
     const d = A.data;
-    clear(root,
+    return [
       h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '작성자 확인은 욕설·비방 같은 부적절한 질문을 처리할 때만 사용해요. 목록에는 닉네임만 보이고, 학번과 이름은 질문 하나씩 사유를 적어야 볼 수 있어요. 모든 확인은 아래 열람 기록에 남아요.'),
       h('div', { class: 'row wrap', style: 'margin-bottom:12px' },
         select,
@@ -210,7 +460,32 @@
                 h('td', null, a.question),
                 h('td', { style: 'white-space:nowrap' }, a.nickname),
                 h('td', null, a.reason))))))
-          : h('p', { class: 'muted small' }, '아직 작성자를 확인한 기록이 없어요.')));
+          : h('p', { class: 'muted small' }, '아직 작성자를 확인한 기록이 없어요.')),
+    ];
+  }
+
+  function openTab(id) {
+    A.tab = id;
+    sessionStorage.setItem('ch_admin_tab', id);
+    render();
+    if (id === 'accounts') loadAccounts();
+    else if (id === 'usage') loadUsage();
+    else if (id === 'logs') loadLogs();
+  }
+
+  function render() {
+    if (!TABS.some(([id]) => id === A.tab)) A.tab = 'questions';
+    clear(topActions,
+      h('a', { class: 'btn sm', href: '/eclass', target: '_blank', rel: 'noopener' }, icon('screen', 15), '시연용 e-Class 열기'),
+      h('button', { class: 'btn sm', onclick: logout }, '로그아웃'));
+    clear(root,
+      h('div', { class: 'seg', role: 'tablist', 'aria-label': '관리자 메뉴', style: 'margin-bottom:16px' }, TABS.map(([id, label]) => h('button', {
+        type: 'button', role: 'tab', class: A.tab === id ? 'on' : '', 'aria-selected': A.tab === id ? 'true' : 'false', onclick: () => openTab(id),
+      }, label))),
+      A.tab === 'accounts' ? accountsSection()
+        : A.tab === 'usage' ? usageSection()
+          : A.tab === 'logs' ? [h('h2', { style: 'margin-bottom:8px' }, '동작 기록'), logSection()]
+            : questionsSection());
   }
 
   async function loadQuestions() {
@@ -249,6 +524,9 @@
       A.lectures = (await CH.api('/api/lectures')).lectures;
       if (!A.lectures.some((l) => l.code === A.code)) A.code = A.lectures.length ? A.lectures[0].code : '';
       render();
+      if (A.tab === 'accounts') loadAccounts();
+      else if (A.tab === 'usage') loadUsage();
+      else if (A.tab === 'logs') loadLogs();
       await loadQuestions();
     } catch (err) {
       if (A.token) clear(root, h('p', { class: 'notice-bar error' }, err.message));

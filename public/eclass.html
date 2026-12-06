@@ -3,133 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>e-Class (시연용 가상 화면)</title>
+  <title>e-Class 시연용 화면 · Class Helper</title>
   <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/eclass.css">
 </head>
-<body>
-  <div class="lms-banner">시연용 가상 화면입니다. 실제 e-Class가 아니며, Class Helper가 e-Class에 연결됐을 때의 모습을 보여 줍니다.</div>
-  <header class="lms-top">
-    <div class="lms-logo">e-Class<span>가상</span></div>
-    <nav class="lms-nav" aria-label="가상 메뉴"><b>내 강의실</b><span>공지사항</span><span>학사일정</span></nav>
-    <div class="spacer"></div>
+<body class="ec-body">
+  <div class="ec-demo">
+    <span><b>시연용 가상 화면</b>입니다. 실제 e-Class가 아니며, 과목과 공지는 모두 가상 데이터예요. Class Helper가 e-Class에 연결됐을 때의 모습을 보여 줍니다.</span>
+    <span class="spacer"></span>
     <div class="seg" role="group" aria-label="보는 역할">
       <button type="button" data-role="student">학생으로 보기</button>
       <button type="button" data-role="professor">교수로 보기</button>
     </div>
-  </header>
+  </div>
 
-  <div class="lms-body">
-    <aside class="lms-side" aria-hidden="true">
-      <div class="on">강의실 홈</div>
-      <div>강의자료실</div>
-      <div>과제</div>
-      <div>퀴즈</div>
-      <div>출석</div>
-      <div>성적</div>
-      <div>질의응답</div>
-    </aside>
-    <main id="courses">
-      <p class="muted">강의 목록을 불러오는 중…</p>
-    </main>
+  <div class="ec">
+    <nav class="ec-global" id="global" aria-label="전체 메뉴"></nav>
+    <aside class="ec-tray" id="tray" hidden aria-label="과목 목록"></aside>
+    <main class="ec-main" id="main"><p class="muted" style="padding:24px">불러오는 중…</p></main>
   </div>
 
   <script src="/lib/qrcode.js"></script>
   <script src="/js/common.js"></script>
-  <script>
-    (function () {
-      'use strict';
-      const { h, clear, icon, api, toast, courseLine, statusPill, openQrModal } = CH;
-      const root = document.getElementById('courses');
-      let role = localStorage.getItem('ch_eclass_role') === 'professor' ? 'professor' : 'student';
-      let lectures = [];
-      let lastSig = '';
-
-      // 실제 LMS 느낌을 내기 위한 고정 예시 주차 (샘플 과목에만 표시, 동작 없음)
-      const STATIC_WEEKS = [
-        { week: 5, title: '포인터와 동적 메모리' },
-        { week: 6, title: '구조체와 배열' },
-      ];
-
-      function fileName(lec) {
-        return (lec.week ? lec.week + '주차_' : '') + lec.title.replace(/\s+/g, '') + '.pdf';
-      }
-
-      function weekRow(lec) {
-        const actions = [
-          h('button', { class: 'btn primary sm', onclick: () => openQrModal(lec) }, icon('qr', 16), 'QR 코드 확인'),
-        ];
-        if (role === 'professor') {
-          actions.push(h('a', { class: 'btn sm', href: '/p/' + lec.code }, icon('screen', 16), '교수용 화면'));
-        }
-        return h('div', { class: 'week' },
-          h('div', { class: 'week-head' },
-            h('span', { class: 'week-no' }, lec.week ? lec.week + '주차' : '자료'),
-            h('span', { class: 'week-title' }, lec.title),
-            statusPill(lec.status)),
-          h('div', { class: 'week-item' }, icon('file', 16), h('span', { class: 'label' }, '강의자료'), h('span', null, fileName(lec)), h('span', { class: 'muted tiny' }, lec.slideCount + '쪽')),
-          h('div', { class: 'week-item helper' },
-            icon('chat', 16),
-            h('span', { class: 'helper-name' }, 'Class Helper'),
-            h('span', { class: 'label' }, '수업 중 익명 질문 · 수업 후 복습노트'),
-            h('span', { class: 'spacer' }),
-            actions));
-      }
-
-      function staticRow(w) {
-        return h('div', { class: 'week dim' },
-          h('div', { class: 'week-head' }, h('span', { class: 'week-no' }, w.week + '주차'), h('span', { class: 'week-title' }, w.title)),
-          h('div', { class: 'week-item' }, icon('file', 16), h('span', { class: 'label' }, '강의자료'), h('span', { class: 'muted' }, w.week + '주차_' + w.title.replace(/\s+/g, '') + '.pdf')));
-      }
-
-      function render() {
-        document.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('on', b.dataset.role === role));
-        const groups = new Map();
-        for (const lec of lectures) {
-          const key = courseLine(lec);
-          if (!groups.has(key)) groups.set(key, []);
-          groups.get(key).push(lec);
-        }
-        const blocks = [];
-        for (const [name, list] of groups) {
-          list.sort((a, b) => (a.week || 99) - (b.week || 99));
-          const isSample = list.some((l) => l.source === 'sample');
-          blocks.push(h('section', { style: 'margin-bottom:28px' },
-            h('div', { class: 'course-head row wrap' },
-              h('div', null,
-                h('h1', null, name),
-                h('p', { class: 'muted small' }, '2026학년도 2학기' + (list[0].professor ? ' · ' + list[0].professor : ''))),
-              h('span', { class: 'spacer' }),
-              role === 'professor' ? h('a', { class: 'btn sm', href: '/p' }, icon('upload', 16), '강의자료 올리기 · 관리') : null),
-            h('h3', { class: 'muted', style: 'margin-top:4px' }, '주차별 학습 활동'),
-            isSample ? STATIC_WEEKS.map(staticRow) : null,
-            list.map(weekRow)));
-        }
-        clear(root, blocks.length ? blocks : h('p', { class: 'muted' }, '등록된 강의가 없어요.'));
-      }
-
-      async function load() {
-        try {
-          const data = await api('/api/lectures');
-          const sig = JSON.stringify(data.lectures.map((l) => [l.code, l.status, l.title, l.slideCount]));
-          lectures = data.lectures;
-          if (sig !== lastSig) {
-            lastSig = sig;
-            render();
-          }
-        } catch (err) {
-          if (!lastSig) clear(root, h('p', { class: 'notice-bar error' }, err.message));
-        }
-      }
-
-      document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => {
-        role = b.dataset.role;
-        localStorage.setItem('ch_eclass_role', role);
-        render();
-      }));
-
-      load();
-      setInterval(() => { if (!document.hidden) load(); }, 5000);
-    })();
-  </script>
+  <script src="/js/eclass.js"></script>
 </body>
 </html>

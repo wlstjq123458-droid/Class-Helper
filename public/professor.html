@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>강의자료 관리 · Class Helper</title>
+  <title>강의 관리 · Class Helper</title>
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
@@ -11,55 +11,28 @@
     <a class="btn ghost sm" href="/" aria-label="시연 안내로">←</a>
     <div class="names">
       <div class="t">Class Helper · 교수 화면</div>
-      <div class="s">강의자료 관리</div>
+      <div class="s">강의 관리</div>
     </div>
     <span class="spacer"></span>
     <span id="engine"></span>
     <a class="btn sm" href="/eclass">가상 e-Class</a>
+    <span id="account"></span>
   </header>
 
   <div class="p-wrap" style="max-width:940px">
-    <p class="notice-bar warn" style="margin-bottom:14px">데모에서는 로그인 없이 교수 화면이 열립니다. 실제 서비스에서는 학교 계정 로그인으로 교수만 들어올 수 있게 해야 합니다.</p>
-    <h2 style="margin-bottom:10px">내 강의자료</h2>
+    <p class="notice-bar warn" id="open-warning" style="margin-bottom:14px" hidden>데모에서는 로그인 없이 교수 화면이 열립니다. 실제 서비스에서는 학교 계정 로그인으로 교수만 들어올 수 있게 해야 합니다.</p>
+    <h2 style="margin-bottom:4px">내 강의</h2>
+    <p class="muted small" style="margin-bottom:10px">강의마다 QR 코드는 하나입니다. 강의자료는 여러 개 올릴 수 있고, 질문은 자료마다 따로 보관됩니다.</p>
     <div id="list" class="lec-list"><p class="muted">불러오는 중…</p></div>
 
     <div class="card" style="margin-top:22px">
-      <h2>새 강의자료 올리기</h2>
-      <p class="muted small" style="margin:4px 0 14px">PDF를 올리면 쪽별로 글을 뽑아 저장하고, <b>직접 입력</b>을 고르면 슬라이드를 한 장씩 적어 넣을 수 있습니다. e-Class 연동을 켜 두면 e-Class에 올라온 PDF를 바로 불러올 수도 있습니다. 등록한 뒤에도 목록의 <b>자료 수정</b>에서 글을 고칠 수 있습니다.</p>
-      <form id="upload">
-        <div class="form-grid">
-          <label class="field"><span>과목명</span><input class="input" name="courseName" maxlength="40" placeholder="자료구조" required></label>
-          <label class="field"><span>분반</span><input class="input" name="section" maxlength="20" placeholder="3분반"></label>
-          <label class="field"><span>주차</span><input class="input" name="week" type="number" min="1" max="20" placeholder="8"></label>
-          <label class="field"><span>강의 제목</span><input class="input" name="title" maxlength="60" placeholder="스택과 큐" required></label>
-          <label class="field"><span>담당 교수</span><input class="input" name="professor" maxlength="30" placeholder="김교수"></label>
-        </div>
-        <div class="row" style="margin:14px 0 8px">
-          <div class="seg" role="group" aria-label="올리는 방식">
-            <button type="button" data-mode="pdf" class="on">PDF 파일</button>
-            <button type="button" data-mode="manual">직접 입력</button>
-            <button type="button" data-mode="eclass" id="seg-eclass" hidden>e-Class에서 불러오기</button>
-          </div>
-        </div>
-        <div id="mode-eclass" hidden>
-          <p class="tiny muted" style="margin-bottom:8px">서버에 넣어 둔 e-Class 토큰으로 <b id="ec-host"></b>의 내 과목과 PDF를 읽어 옵니다. e-Class에는 읽기 요청만 보내고, 이 계정으로 볼 수 있는 자료만 보입니다. 다른 사람이 만든 자료는 허락을 받은 뒤 등록해 주세요.</p>
-          <label class="field"><span>e-Class 과목</span><select class="input" id="ec-course" aria-label="e-Class 과목"><option value="">과목을 불러오는 중…</option></select></label>
-          <div id="ec-files" style="margin-top:10px"></div>
-        </div>
-        <div id="mode-pdf">
-          <input class="input" type="file" name="file" accept="application/pdf,.pdf" aria-label="PDF 파일">
-          <p class="tiny muted" style="margin-top:4px">글자가 들어 있는 PDF만 지원합니다. PPT는 PowerPoint에서 PDF로 저장한 뒤 올려 주세요. 스캔한 이미지 PDF처럼 글이 뽑히지 않는 자료는 "직접 입력"을 쓰거나, 올린 뒤 "자료 수정"에서 채울 수 있습니다. (최대 40MB)<br>시험해 볼 PDF가 없다면 <a href="/samples/week8-stack-queue.pdf" download>샘플 PDF(8주차 스택과 큐)</a>를 내려받아 올려 보세요.</p>
-        </div>
-        <div id="mode-manual" hidden>
-          <p class="tiny muted" style="margin-bottom:8px">슬라이드마다 제목과 내용을 적습니다. 학생이 질문하면 AI는 여기 적힌 내용만 근거로 답하고, 발표 화면에도 이 내용이 표시됩니다.</p>
-          <div id="manual-editor"></div>
-        </div>
-        <div class="row" style="margin-top:12px">
-          <button class="btn primary" type="submit" id="submit">분석하고 등록하기</button>
-          <span class="small muted" id="progress" role="status"></span>
-        </div>
+      <h2>강의 추가</h2>
+      <p class="muted small" style="margin:4px 0 12px">과목과 분반만 정하면 됩니다. 강의자료는 만든 뒤에 위 목록에서 <b>자료 추가</b>로 올립니다.</p>
+      <form id="new-course" class="row wrap" style="align-items:flex-end">
+        <label class="field" style="flex:2;min-width:180px"><span>과목명</span><input class="input" name="courseName" maxlength="40" placeholder="자료구조" required></label>
+        <label class="field" style="flex:1;min-width:120px"><span>분반</span><input class="input" name="section" maxlength="20" placeholder="3분반"></label>
+        <button class="btn primary" type="submit">강의 추가</button>
       </form>
-      <div id="result" style="margin-top:14px"></div>
     </div>
   </div>
 

@@ -26,7 +26,9 @@ const store = require('./lib/store');
 const classroom = require('./lib/classroom');
 const ai = require('./lib/ai');
 const admin = require('./lib/admin');
+const { professor, student, MIN_PASSWORD } = require('./lib/auth');
 const eclass = require('./lib/eclass');
+const logger = require('./lib/logger');
 
 const PORT = Number(process.env.PORT) || 4100;
 const HOST = process.env.HOST || '0.0.0.0'; // 휴대폰에서 접속하려면 모든 네트워크에서 받아야 한다
@@ -147,6 +149,9 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   engine: ai.engineInfo(),
   sampleCode: store.SAMPLE_CODE,
   adminEnabled: admin.enabled(),
+  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req) },
+  // loggedIn 은 그 역할로 직접 로그인했는지만 본다. (교수 로그인으로 학생 화면을 열어 볼 수는 있어도, 학생으로 로그인한 것은 아니다)
+  student: { loginEnabled: student.enabled(), loggedIn: student.signedIn(req) },
   eclass: { ...eclass.status(), local: fromThisPc(req) },
 }));
 
@@ -170,14 +175,56 @@ route('GET', /^\/api\/eclass\/courses$/, ({ req }) => {
 
 route('GET', /^\/api\/eclass\/courses\/(\d{1,12})\/files$/, ({ req, params }) => {
   thisPcOr403(req);
-  return eclass.listFiles(params[0]);
+  return eclass.listFiles(params[0]).then((list) => {
+    logger.log('eclass.files', { eclassCourse: params[0], scope: list.scope, files: list.files.length, pdfs: list.files.filter((f) => f.pdf).length });
+    return list;
+  });
 });
 
 route('GET', /^\/api\/eclass\/courses\/(\d{1,12})\/files\/(\d{1,15})\/pdf$/, async ({ req, res, params }) => {
   thisPcOr403(req);
   const file = await eclass.downloadPdf(params[0], params[1]);
+  logger.log('eclass.download', { eclassCourse: params[0], file: params[1], bytes: file.buffer.length });
   res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': file.buffer.length, 'Cache-Control': 'no-store' });
   res.end(file.buffer);
+});
+
+// 강의(과목·분반): 학생은 강의의 입장 코드 하나로 들어오고, 그 안에 강의자료 파일을 여러 개 둔다
+function courseOr404(code) {
+  const course = store.getCourse(code);
+  if (!course) throw httpError(404, '강의를 찾을 수 없어요.');
+  return course;
+}
+
+route('GET', /^\/api\/courses$/, () => ({ courses: store.listCourses().map(classroom.courseSummary) }));
+
+route('POST', /^\/api\/courses$/, async ({ req }) => {
+  const body = await readJson(req);
+  const courseName = String(body.courseName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const section = String(body.section || '').replace(/\s+/g, ' ').trim().slice(0, 20);
+  if (!courseName) throw httpError(400, '과목명을 적어 주세요.');
+  if (store.listCourses().some((c) => c.courseName === courseName && (c.section || '') === section)) {
+    throw httpError(409, '같은 과목·분반의 강의가 이미 있어요. 그 강의에 자료를 추가해 주세요.');
+  }
+  const course = store.createCourse({ courseName, section });
+  logger.log('course.create', { course: course.code, courseName, section });
+  return { course: classroom.courseSummary(course) };
+});
+
+route('DELETE', new RegExp(`^/api/courses/${CODE}$`), ({ params }) => {
+  const course = courseOr404(params[0]);
+  if (course.sample) throw httpError(400, '샘플 강의는 삭제할 수 없어요.');
+  for (const lecture of store.lecturesOf(course.code)) classroom.sessionAction(lecture, 'reset'); // 진행 중인 가상 학생 정리
+  logger.log('course.delete', { course: course.code, courseName: course.courseName, files: store.lecturesOf(course.code).length });
+  store.deleteCourse(course.code);
+  return { ok: true };
+});
+
+// 학생이 입장 코드(강의 코드 또는 강의자료 코드)로 들어왔을 때 보여 줄 강의자료
+route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params }) => {
+  const result = classroom.enter(params[0]);
+  if (!result.ok) throw httpError(result.status, result.message);
+  return { lectureCode: result.lectureCode };
 });
 
 // 강의자료 목록 / 등록 / 삭제
@@ -185,8 +232,18 @@ route('GET', /^\/api\/lectures$/, () => ({ lectures: store.listLectures().map(cl
 
 route('POST', /^\/api\/lectures$/, async ({ req }) => {
   const body = await readJson(req);
-  const made = classroom.createLectureFromPages(body);
+  const course = store.getCourse(body.courseCode);
+  if (!course) throw httpError(400, '강의자료를 넣을 강의를 찾을 수 없어요. 화면을 새로 고쳐 주세요.');
+  const made = classroom.createLectureFromPages(course, body);
   if (!made.ok) throw httpError(400, made.message);
+  logger.log('lecture.create', {
+    lecture: made.lecture.code,
+    course: course.code,
+    title: made.lecture.title,
+    source: made.lecture.source,
+    slides: made.lecture.slides.length,
+    emptySlides: made.analysis.filter((a) => a.chars === 0).length,
+  });
   return { lecture: classroom.lectureSummary(made.lecture), analysis: made.analysis };
 });
 
@@ -195,6 +252,7 @@ route('PUT', api('/pdf'), async ({ req, params }) => {
   const buf = await readBody(req, PDF_LIMIT);
   if (buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw httpError(400, 'PDF 파일이 아니에요.');
   store.savePdf(lecture, buf);
+  logger.log('lecture.pdf', { lecture: lecture.code, bytes: buf.length });
   return { ok: true };
 });
 
@@ -202,6 +260,7 @@ route('DELETE', api(''), ({ params }) => {
   const lecture = lectureOr404(params[0]);
   if (lecture.code === store.SAMPLE_CODE) throw httpError(400, '샘플 강의는 삭제할 수 없어요.');
   classroom.sessionAction(lecture, 'reset');
+  logger.log('lecture.delete', { lecture: lecture.code, title: lecture.title });
   store.deleteLecture(lecture.code);
   return { ok: true };
 });
@@ -222,24 +281,41 @@ route('PUT', api('/slides'), async ({ req, params }) => {
   const body = await readJson(req);
   const result = classroom.updateSlides(lecture, body.slides);
   if (!result.ok) throw httpError(400, result.message);
+  logger.log('lecture.edit', { lecture: lecture.code, slides: lecture.slides.length });
   return { lecture: classroom.lectureSummary(lecture), analysis: result.analysis };
 });
 
 // 학생
 route('GET', api('/state'), ({ params, query }) => {
   const lecture = lectureOr404(params[0]);
-  const deviceId = query.get('deviceId');
-  const student = deviceId ? classroom.findStudent(lecture, cleanDeviceId(deviceId)) : null;
-  return classroom.studentState(lecture, student);
+  const deviceId = query.get('deviceId') ? cleanDeviceId(query.get('deviceId')) : null;
+  const student = deviceId ? classroom.findStudent(lecture, deviceId) : null;
+  return classroom.studentState(lecture, student, deviceId);
 });
 
 route('POST', api('/join'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const who = classroom.validateIdentity(body.studentNo, body.name);
-  if (!who.ok) throw httpError(400, who.message);
-  const student = classroom.join(lecture, cleanDeviceId(body.deviceId), { studentNo: who.studentNo, name: who.name });
-  return classroom.studentState(lecture, student);
+  let who;
+  if (student.enabled()) {
+    // 학생 로그인이 켜져 있으면 로그인한 계정의 학번·이름으로 입장한다. 화면에서 보낸 학번·이름은 쓰지 않는다.
+    if (!studentAllowed(req)) loginRequired('student');
+    who = student.identity(req);
+  } else {
+    who = classroom.validateIdentity(body.studentNo, body.name);
+    if (!who.ok) throw httpError(400, who.message);
+  }
+  const deviceId = cleanDeviceId(body.deviceId);
+  // 한 번 입장한 기기의 학번·이름은 바꿀 수 없다. 질문을 올린 뒤 이름을 바꿔 작성자 확인을 피하는 것을 막고,
+  // 한 기기를 여러 사람이 쓸 때 앞 사람의 기록이 뒤 사람 이름으로 바뀌지 않게 한다. (학생 화면은 새 기기 식별값으로 다시 입장한다)
+  const before = classroom.findStudent(lecture, deviceId);
+  if (before && !before.simulated && before.studentNo && (before.studentNo !== who.studentNo || before.name !== who.name)) {
+    throw httpError(409, '이 기기는 이미 다른 학번·이름으로 입장했어요. 화면을 새로 고친 뒤 다시 입장해 주세요.');
+  }
+  const joined = classroom.join(lecture, deviceId, { studentNo: who.studentNo, name: who.name });
+  // 기록에는 학번·이름을 남기지 않고 내부 번호만 남긴다
+  logger.log('student.join', { lecture: lecture.code, student: joined.id, again: Boolean(before), joined: Object.keys(lecture.students).length });
+  return classroom.studentState(lecture, joined);
 });
 
 route('POST', api('/suggest'), async ({ req, params }) => {
@@ -263,6 +339,7 @@ route('POST', api('/clusters/(q\\d+)/join'), async ({ req, params }) => {
   const result = classroom.joinCluster(lecture, student, params[1]);
   if (result.result === 'error') throw httpError(404, result.message);
   if (result.result === 'blocked') throw httpError(409, result.message);
+  if (!result.already) logger.log('question.metoo', { lecture: lecture.code, student: student.id, cluster: params[1] });
   return { ...result, state: classroom.studentState(lecture, student) };
 });
 
@@ -272,6 +349,7 @@ route('POST', api('/clusters/(q\\d+)/feedback'), async ({ req, params }) => {
   const student = studentOr401(lecture, body.deviceId);
   const result = await classroom.feedback(lecture, student, params[1], body.value);
   if (!result.ok) throw httpError(400, result.message);
+  logger.log('feedback', { lecture: lecture.code, student: student.id, cluster: params[1], value: result.state });
   return { ...result, state: classroom.studentState(lecture, student) };
 });
 
@@ -287,8 +365,11 @@ route('GET', api('/dashboard'), ({ params }) => classroom.dashboard(lectureOr404
 route('POST', api('/session'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
+  const before = { joined: Object.keys(lecture.students).length, questions: lecture.clusters.reduce((sum, c) => sum + c.members.length, 0) };
   const result = classroom.sessionAction(lecture, body.action, body);
   if (!result.ok) throw httpError(400, result.message);
+  // 슬라이드 넘기기는 너무 잦아서 남기지 않는다
+  if (body.action !== 'slide') logger.log('session.' + body.action, { lecture: lecture.code, title: lecture.title, ...before });
   return classroom.dashboard(lecture);
 });
 
@@ -296,6 +377,7 @@ route('POST', api('/simulate'), ({ params }) => {
   const lecture = lectureOr404(params[0]);
   const result = classroom.simulate(lecture);
   if (!result.ok) throw httpError(409, result.message);
+  logger.log('simulate.start', { lecture: lecture.code });
   return result;
 });
 
@@ -304,8 +386,58 @@ route('POST', api('/clusters/(q\\d+)/pin'), async ({ req, params }) => {
   const body = await readJson(req);
   const result = classroom.pinAnswer(lecture, params[1], body.text);
   if (!result.ok) throw httpError(400, result.message);
+  logger.log('answer.professor', { lecture: lecture.code, cluster: params[1] });
   return classroom.dashboard(lecture);
 });
+
+// 로그인 (시연용 계정: 교수 1개, 학생 1개. .env 에 아이디·비밀번호를 설정한 쪽만 켜진다)
+// 교수만 쓰는 API. 여기 없는 것은 학생 화면이 쓰는 것(입장, 질문, 상태, 슬라이드 읽기)이거나 관리자 API(따로 인증)다.
+const PROFESSOR_ONLY = [
+  ['GET', /^\/api\/courses$/],
+  ['POST', /^\/api\/courses$/],
+  ['DELETE', /^\/api\/courses\/[^/]+$/],
+  ['POST', /^\/api\/lectures$/],
+  ['PUT', /^\/api\/lectures\/[^/]+\/(pdf|slides)$/],
+  ['DELETE', /^\/api\/lectures\/[^/]+$/],
+  ['GET', /^\/api\/lectures\/[^/]+\/dashboard$/],
+  ['POST', /^\/api\/lectures\/[^/]+\/(session|simulate)$/],
+  ['POST', /^\/api\/lectures\/[^/]+\/clusters\/[^/]+\/pin$/],
+  ['GET', /^\/api\/eclass\//],
+];
+const PROFESSOR_PAGE = /^\/p(\/|$)/; // 교수 화면: /p, /p/코드, /p/코드/edit
+
+const STUDENT_PAGE = new RegExp(`^/j/${CODE}/?$`); // 학생 화면
+
+/** 교수 화면을 써도 되는 요청인지: 교수 로그인이 꺼져 있거나, 교수로 로그인했거나 */
+const professorAllowed = (req) => !professor.enabled() || professor.signedIn(req);
+/** 학생 화면에 들어와도 되는 요청인지. 교수로 로그인한 사람도 학생 화면을 열어 볼 수 있다 (QR 창의 "이 기기에서 학생 화면 열기") */
+const studentAllowed = (req) => !student.enabled() || student.signedIn(req) || professor.signedIn(req);
+
+function loginRequired(role) {
+  const err = httpError(401, role === 'student' ? '학생 로그인이 필요해요.' : '교수 로그인이 필요해요.');
+  err.login = role; // 화면이 첫 화면(로그인)으로 보내는 신호
+  throw err;
+}
+function professorOr401(req) {
+  if (!professorAllowed(req)) loginRequired('professor');
+}
+const loginPage = (role, pathname) => `/?role=${role}&next=${encodeURIComponent(pathname)}`;
+
+for (const [role, account] of [['professor', professor], ['student', student]]) {
+  route('POST', new RegExp(`^/api/${role}/login$`), async ({ req, res }) => {
+    const body = await readJson(req);
+    const result = account.login(body.id, body.password);
+    if (!result.ok) throw httpError(result.status, result.message); // 실패는 요청 오류로 기록된다 (아이디·비밀번호는 남기지 않는다)
+    res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https'));
+    logger.log(role + '.login', {});
+    return { ok: true, expiresAt: result.expiresAt };
+  });
+
+  route('POST', new RegExp(`^/api/${role}/logout$`), ({ res }) => {
+    res.setHeader('Set-Cookie', account.clearCookie());
+    return { ok: true };
+  });
+}
 
 // 관리자 (ADMIN_PASSWORD 로 로그인한 사람만. 작성자 확인은 건별로 사유를 받고 기록을 남깁니다.)
 function adminOr401(req) {
@@ -315,7 +447,8 @@ function adminOr401(req) {
 route('POST', /^\/api\/admin\/login$/, async ({ req }) => {
   const body = await readJson(req);
   const result = admin.login(body.password);
-  if (!result.ok) throw httpError(result.status, result.message);
+  if (!result.ok) throw httpError(result.status, result.message); // 실패는 요청 오류로 기록된다 (비밀번호는 남기지 않는다)
+  logger.log('admin.login', {});
   return { token: result.token, expiresAt: result.expiresAt };
 });
 
@@ -340,7 +473,92 @@ route('POST', new RegExp(`^/api/admin/lectures/${CODE}/reveal$`), async ({ req, 
   const body = await readJson(req);
   const result = classroom.revealIdentity(lecture, String(body.clusterId || ''), String(body.studentId || ''), body.reason);
   if (!result.ok) throw httpError(400, result.message);
+  // 누구였는지는 여기에 남기지 않는다. 사유와 함께 남는 열람 기록(store.addAudit)이 따로 있다.
+  logger.log('admin.reveal', { lecture: lecture.code, cluster: String(body.clusterId || ''), student: String(body.studentId || '') });
   return result.identity;
+});
+
+// 로그인 계정 관리 (관리자만). 비밀번호와 해시는 응답에 넣지 않는다.
+const accountRole = (role) => ({ professor, student }[role] || null);
+
+route('GET', /^\/api\/admin\/accounts$/, ({ req }) => {
+  adminOr401(req);
+  return { accounts: [...professor.list(), ...student.list()], minPassword: MIN_PASSWORD };
+});
+
+route('POST', /^\/api\/admin\/accounts$/, async ({ req }) => {
+  adminOr401(req);
+  const body = await readJson(req);
+  const account = accountRole(body.role);
+  if (!account) throw httpError(400, '교수 계정인지 학생 계정인지 골라 주세요.');
+  const result = account.add(body);
+  if (!result.ok) throw httpError(400, result.message);
+  logger.log('admin.account.add', { role: body.role }); // 아이디(학번)·이름은 기록하지 않는다
+  return { accounts: [...professor.list(), ...student.list()] };
+});
+
+route('DELETE', /^\/api\/admin\/accounts\/(professor|student)\/([A-Za-z0-9_-]{3,20})$/, ({ req, params }) => {
+  adminOr401(req);
+  if (!accountRole(params[0]).remove(params[1])) throw httpError(400, '지울 수 없는 계정이에요. 기본 계정은 서버의 .env 파일에서 바꿔요.');
+  logger.log('admin.account.remove', { role: params[0] });
+  return { accounts: [...professor.list(), ...student.list()] };
+});
+
+// 토큰 사용량 (관리자만): 강의자료별 누적과, 동작 기록에 남은 AI 호출의 날짜별·종류별 합계
+// 가격은 공개 가격표(2026-11 확인, 100만 토큰당 달러)이고 예상 비용을 어림하는 데만 쓴다
+const PRICE_PER_MTOK = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] };
+
+route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
+  adminOr401(req);
+  const lectures = store.listLectures().map((lecture) => {
+    const members = lecture.clusters.reduce((sum, c) => sum + c.members.length, 0);
+    return {
+      code: lecture.code,
+      course: [lecture.courseName, lecture.section].filter(Boolean).join(' '),
+      title: lecture.title,
+      status: lecture.session.status,
+      joined: Object.keys(lecture.students).length,
+      questions: members,
+      clusters: lecture.clusters.length,
+      aiCalls: lecture.stats.aiCalls,
+      tokens: lecture.stats.tokensUsed,
+      estimated: Boolean(lecture.stats.estimated), // 모의 엔진의 추정 토큰이 섞여 있음
+    };
+  });
+  const blank = () => ({ calls: 0, input: 0, output: 0, total: 0, cost: 0 });
+  const real = { ...blank(), byKind: { answer: blank(), detail: blank(), note: blank() }, costKnown: true };
+  const mock = blank();
+  const days = [];
+  for (const date of logger.dates().slice().reverse()) {
+    const day = { date, ...blank(), mockCalls: 0 };
+    logger.scan(date, 'ai.call', (e) => {
+      const t = e.tokens || {};
+      if (e.engine !== 'claude') {
+        mock.calls++;
+        mock.total += t.total || 0;
+        day.mockCalls++;
+        return;
+      }
+      const price = PRICE_PER_MTOK[e.model];
+      const cost = price ? ((t.input || 0) * price[0] + (t.output || 0) * price[1]) / 1e6 : 0;
+      if (!price) real.costKnown = false;
+      for (const bucket of [real, day, real.byKind[e.kind] || (real.byKind[e.kind] = blank())]) {
+        bucket.calls++;
+        bucket.input += t.input || 0;
+        bucket.output += t.output || 0;
+        bucket.total += t.total || 0;
+        bucket.cost += cost;
+      }
+    });
+    if (day.calls || day.mockCalls) days.push(day);
+  }
+  return { engine: ai.engineInfo(), lectures, real, mock, days: days.reverse(), logs: logger.info(), prices: PRICE_PER_MTOK };
+});
+
+// 동작 기록 보기 (관리자만). 기록에는 학번·이름·비밀값이 들어 있지 않다.
+route('GET', /^\/api\/admin\/logs$/, ({ req, query }) => {
+  adminOr401(req);
+  return { ...logger.info(), dates: logger.dates(), ...logger.read({ date: query.get('date'), type: query.get('type'), limit: query.get('limit') }) };
 });
 
 // ───────────────────────── 정적 파일 ─────────────────────────
@@ -374,10 +592,20 @@ function sendFile(res, file, headOnly) {
 function serveStatic(pathname, req, res) {
   const headOnly = req.method === 'HEAD';
   const page = PAGES.find(([pattern]) => pattern.test(pathname));
-  if (page) return sendFile(res, path.join(PUBLIC_DIR, page[1]), headOnly);
+  if (page) {
+    // 교수 화면과 학생 화면은 로그인한 사람에게만 보여 주고, 아니면 첫 화면(로그인)으로 보낸다
+    const role = PROFESSOR_PAGE.test(pathname) && !professorAllowed(req) ? 'professor' : STUDENT_PAGE.test(pathname) && !studentAllowed(req) ? 'student' : null;
+    if (role) {
+      res.writeHead(302, { Location: loginPage(role, pathname), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    return sendFile(res, path.join(PUBLIC_DIR, page[1]), headOnly);
+  }
 
   const pdf = pathname.match(new RegExp(`^/files/${CODE}\\.pdf$`));
   if (pdf) {
+    // PDF 원본은 교수의 강의자료라서 교수 화면에서만 내려 준다 (학생 화면은 원본을 쓰지 않는다)
+    if (!professorAllowed(req)) return sendJson(res, 401, { message: '교수 로그인이 필요해요.', login: 'professor' });
     const lecture = store.getLecture(pdf[1]);
     if (!lecture || !lecture.hasPdf) return sendJson(res, 404, { message: 'PDF가 없어요.' });
     return sendFile(res, store.pdfPath(lecture.code), headOnly);
@@ -400,15 +628,16 @@ function logRemote(req, pathname) {
 }
 
 const server = http.createServer(async (req, res) => {
+  let pathname = '';
   try {
     const url = new URL(req.url, 'http://localhost');
-    let pathname;
     try {
       pathname = decodeURIComponent(url.pathname);
     } catch {
       throw httpError(400, '주소가 올바르지 않아요.');
     }
     logRemote(req, pathname);
+    if (PROFESSOR_ONLY.some(([method, pattern]) => method === req.method && pattern.test(pathname))) professorOr401(req);
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = pathname.match(r.pattern);
@@ -421,13 +650,18 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 404, { message: '없는 주소예요.' });
   } catch (err) {
     if (!err.status) console.error('[서버 오류]', err);
+    // 실패한 API 요청을 기록한다. 주소는 물음표 앞까지만 남긴다 (뒤에 기기 식별값이 붙기 때문)
+    // 계정 관리 주소 끝에는 아이디(학번)가 붙으므로 가리고 남긴다
+    const logPath = pathname.replace(/^(\/api\/admin\/accounts\/(?:professor|student)\/).+$/, '$1(아이디)');
+    if (!err.status) logger.log('server.error', { method: req.method, path: logPath, message: err.message });
+    else if (pathname.startsWith('/api/') && !err.login) logger.log('request.fail', { method: req.method, path: logPath, status: err.status, message: err.message });
     if (res.headersSent) return;
     if (err.status === 413) {
       // 남은 업로드를 더 받지 않도록 응답을 보낸 뒤 연결을 닫는다
       res.setHeader('Connection', 'close');
       res.once('finish', () => req.destroy());
     }
-    sendJson(res, err.status || 500, { message: err.status ? err.message : '서버에서 문제가 생겼어요.' });
+    sendJson(res, err.status || 500, { message: err.status ? err.message : '서버에서 문제가 생겼어요.', login: err.login });
   }
 });
 
@@ -447,6 +681,11 @@ server.on('error', (err) => {
 });
 
 store.load();
+logger.prune();
+for (const lecture of store.listLectures()) {
+  const fixed = classroom.repairNumericTitles(lecture);
+  if (fixed) console.log(`  [자료 정리] ${lecture.title}: 쪽 번호로 잡혀 있던 슬라이드 제목 ${fixed}개를 본문 첫 줄로 바로잡았어요.`);
+}
 ai.getClient().then(() => {
   server.listen(PORT, HOST, () => {
     const engine = ai.engineInfo();
@@ -458,11 +697,16 @@ ai.getClient().then(() => {
     if (PUBLIC_URL) console.log(`  서비스 주소(QR용)   ${PUBLIC_URL}`);
     else if (lan.length) console.log(`  휴대폰 접속(QR용)   ${lan[0].url}   ← 같은 Wi-Fi 필요`);
     else console.log('  휴대폰 접속(QR용)   네트워크 주소를 찾지 못했어요. Wi-Fi 연결을 확인해 주세요.');
+    console.log(`  교수 로그인         ${professor.enabled() ? '켜짐 (계정 ' + professor.list().length + '개)' : '꺼짐 · 교수 화면이 로그인 없이 열려요. ' + (professor.problem() || '.env 에 PROFESSOR_ID, PROFESSOR_PASSWORD 를 설정하면 켜져요')}`);
+    console.log(`  학생 로그인         ${student.enabled() ? '켜짐 (계정 ' + student.list().length + '개) · 로그인한 계정의 학번으로 입장해요' : '꺼짐 · QR 로 들어와 학번·이름을 적고 입장해요. ' + (student.problem() || '.env 에 STUDENT_ID, STUDENT_PASSWORD 를 설정하면 켜져요')}`);
     console.log(`  관리자 모드         ${admin.enabled() ? '켜짐 (/admin)' : '꺼짐 · .env 에 ADMIN_PASSWORD 를 설정하면 켜져요'}`);
     console.log(`  AI 엔진             ${engine.engine === 'claude' ? 'Claude (' + engine.model + ')' : '모의 엔진'}${engine.note ? ' · ' + engine.note : ''}`);
     if (engine.engine === 'claude' && engine.apiUrl) console.log(`  API 주소            ${engine.apiUrl}`);
     const lms = eclass.status();
     console.log(`  e-Class 불러오기    ${lms.enabled ? '켜짐 (' + lms.host + ') · 이 PC에서만' : '꺼짐' + (lms.note ? ' · ' + lms.note : '')}`);
+    const logs = logger.info();
+    console.log(`  동작 기록           ${logs.enabled ? '켜짐 (data/logs 폴더, ' + logs.keepDays + '일 보관' + (admin.enabled() ? ', /admin 에서 보기)' : ')') : '꺼짐 (LOGS=off)'}`);
+    logger.log('server.start', { port: PORT, engine: engine.engine, model: engine.model, admin: admin.enabled(), eclass: lms.enabled, lectures: store.listLectures().length });
     console.log('');
   });
 });

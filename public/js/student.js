@@ -4,40 +4,59 @@
   const { h, clear, icon, api, toast, copyText, downloadText, courseLine, lectureLine, STATUS_TEXT } = CH;
 
   const app = document.getElementById('app');
-  const code = (location.pathname.split('/')[2] || '').toUpperCase();
-  const base = '/api/lectures/' + code;
+  // 주소의 코드는 강의(과목·분반)의 입장 코드다. 실제로 보여 줄 강의자료는 서버가 골라 주고(init),
+  // 교수님이 다른 자료로 수업을 시작하면 그 자료로 넘어간다(switchTo). 질문은 자료마다 따로 보관된다.
+  const entryCode = (location.pathname.split('/')[2] || '').toUpperCase();
+  let code = entryCode;
+  let base = '/api/lectures/' + code;
 
   // 기기 식별값. 입장할 때 학번·이름과 함께 한 번 보내고, 그 뒤 질문에는 이 값만 붙는다.
   // 주소 끝에 ?u=2 를 붙이면 같은 브라우저에서 다른 학생인 것처럼 시연할 수 있다.
+  //
+  // 기억은 두 군데에 한다.
+  //   탭(sessionStorage)  : 이 탭에서 입장한 사람. 새로 고쳐도 다시 묻지 않고 그대로 들어간다.
+  //   기기(localStorage)  : 이 기기에서 마지막으로 입장한 사람. 새 탭이나 다시 찍은 QR 에서 입장 화면의 칸을 미리 채운다.
+  // 새 탭에서는 항상 입장 화면이 나오므로, 한 기기로 두 번째 사람이 들어와도 학번·이름을 적을 수 있다.
+  // 다른 학번·이름으로 입장하면 기기 식별값을 새로 만들어, 앞 사람의 질문 기록과 섞이지 않게 한다.
   const guest = (new URLSearchParams(location.search).get('u') || '').replace(/[^A-Za-z0-9]/g, '');
-  const storageKey = 'ch_device' + (guest ? '_' + guest : '');
-  let deviceId;
-  try {
-    deviceId = localStorage.getItem(storageKey);
-    if (!deviceId) {
-      deviceId = CH.randomId();
-      localStorage.setItem(storageKey, deviceId);
-    }
-  } catch (e) {
-    deviceId = CH.randomId(); // 저장소를 못 쓰는 브라우저: 이번 접속 동안만 유지
-  }
+  const suffix = guest ? '_' + guest : '';
+  const box = (pick) => ({
+    get(key) { try { return pick().getItem(key + suffix); } catch (e) { return null; } },
+    set(key, value) { try { pick().setItem(key + suffix, value); } catch (e) { /* 저장소를 못 쓰는 브라우저: 이번 접속 동안만 유지 */ } },
+    del(key) { try { pick().removeItem(key + suffix); } catch (e) { /* 위와 같음 */ } },
+  });
+  const tab = box(() => sessionStorage);
+  const device = box(() => localStorage);
+  let deviceId = tab.get('ch_device') || device.get('ch_device') || CH.randomId();
+  tab.set('ch_device', deviceId);
+  if (!device.get('ch_device')) device.set('ch_device', deviceId);
 
-  // 입력한 학번·이름은 이 기기에만 기억해 둔다 (다시 입장할 때 다시 적지 않도록)
-  const identityKey = 'ch_identity' + (guest ? '_' + guest : '');
-  function savedIdentity() {
+  const readIdentity = (raw) => {
     try {
-      const v = JSON.parse(localStorage.getItem(identityKey) || 'null');
+      const v = JSON.parse(raw || 'null');
       return v && v.studentNo && v.name ? v : null;
     } catch (e) {
       return null;
     }
+  };
+  let joinedAs = null; // 저장소를 못 쓰는 브라우저에서도 이번 접속 동안은 기억한다
+  /** 이 기기에서 마지막으로 입장한 학번·이름. 입장 화면의 칸을 미리 채우는 데만 쓴다. */
+  const savedIdentity = () => readIdentity(device.get('ch_identity'));
+  /** 이 탭에서 입장한 학번·이름. 새로 고침, 데모 초기화, 자료 전환 때 조용히 다시 입장하는 데 쓴다. */
+  // 학생 로그인이 켜져 있으면(ACCOUNT) 학번·이름을 적는 입장 화면 없이, 로그인한 계정으로 바로 입장한다
+  let ACCOUNT = false;
+  const tabIdentity = () => (ACCOUNT ? { account: true } : joinedAs || readIdentity(tab.get('ch_identity')));
+  const sameIdentity = (x, y) => Boolean(x && y && x.studentNo === y.studentNo && x.name === y.name);
+  function rememberJoin(identity) {
+    joinedAs = { studentNo: identity.studentNo, name: identity.name };
+    const value = JSON.stringify({ studentNo: identity.studentNo, name: identity.name, deviceId });
+    tab.set('ch_identity', value);
+    device.set('ch_identity', value);
+    device.set('ch_device', deviceId);
   }
-  function saveIdentity(identity) {
-    try {
-      localStorage.setItem(identityKey, JSON.stringify(identity));
-    } catch (e) {
-      // 저장하지 못해도 이번 접속에는 지장이 없다
-    }
+  function newDevice() {
+    deviceId = CH.randomId();
+    tab.set('ch_device', deviceId);
   }
 
   const S = {
@@ -55,6 +74,7 @@
     suggestions: [],
     note: null,
     noteError: null,
+    noteCode: null, // 복습노트 탭에서 고른 강의자료 (없으면 지금 자료)
     noteSig: '',
     noteDot: false,
     sig: '',
@@ -87,14 +107,20 @@
   async function poll() {
     if (document.hidden || S.sending) return;
     try {
+      const from = code;
       const st = await api(base + '/state?deviceId=' + deviceId);
+      if (from !== code) return; // 응답을 기다리는 사이 다른 자료로 넘어감
+      if (st.follow && st.follow !== code) {
+        await switchTo(st.follow);
+        return;
+      }
       if (!S.joined) {
         // 입장 전 화면: 입력 중인 학번·이름이 지워지지 않도록 상태 줄만 바꾼다
         S.state = st;
         updateJoinStatus();
       } else if (!st.me) {
         // 교수 화면에서 데모를 초기화한 경우: 기억해 둔 학번·이름으로 조용히 다시 입장
-        const identity = savedIdentity();
+        const identity = tabIdentity();
         if (identity) {
           await join(identity, true);
         } else {
@@ -112,20 +138,81 @@
 
   /** identity: { studentNo, name }. 성공하면 true */
   async function join(identity, silent) {
+    // 이 기기에 기억된 사람과 다른 학번·이름이면 새 기기 식별값으로 입장한다 (앞 사람의 질문 기록을 덮어쓰지 않게)
+    const remembered = savedIdentity();
+    const known = ACCOUNT ? null : tabIdentity() || (remembered && remembered.deviceId === deviceId ? remembered : null);
+    if (known && !sameIdentity(known, identity)) newDevice();
+    const send = () => api(base + '/join', { method: 'POST', body: { deviceId, studentNo: identity.studentNo, name: identity.name } });
     try {
-      const st = await api(base + '/join', { method: 'POST', body: { deviceId, studentNo: identity.studentNo, name: identity.name } });
-      saveIdentity(identity);
+      let st;
+      try {
+        st = await send();
+      } catch (err) {
+        if (err.status !== 409) throw err;
+        newDevice(); // 서버가 이 기기를 다른 사람으로 기억하고 있음 → 새 식별값으로 한 번 더
+        st = await send();
+      }
+      if (!ACCOUNT) rememberJoin(identity);
       const first = !S.joined;
       S.joined = true;
       if (first) buildMain();
       S.sig = '';
       S.note = null;
       applyState(st);
-      if (silent) toast('수업이 새로 시작되어 다시 입장했어요.');
+      if (silent === true) toast('수업이 새로 시작되어 다시 입장했어요.');
       return true;
     } catch (err) {
       toast(err.message, 'error');
       return false;
+    }
+  }
+
+  /** 교수님이 같은 강의의 다른 강의자료로 수업을 시작했을 때: 그 자료로 넘어가고, 앞 자료의 질문은 화면에서 비운다 */
+  let switching = false;
+  async function switchTo(next) {
+    if (switching || S.sending) return;
+    switching = true;
+    try {
+      const nextBase = '/api/lectures/' + next;
+      const [st, slideData] = await Promise.all([api(nextBase + '/state?deviceId=' + deviceId), api(nextBase + '/slides')]);
+      code = next;
+      base = nextBase;
+      S.slides = slideData.slides;
+      S.state = null;
+      S.sig = '';
+      S.tab = 'ask';
+      S.scope = 'slide';
+      S.peek = false;
+      S.open.clear();
+      S.openSources.clear();
+      S.busy.clear();
+      S.suggestions = [];
+      S.pendingText = null;
+      S.note = null;
+      S.noteError = null;
+      S.noteCode = null;
+      S.noteDot = false;
+      if (els.input) els.input.value = '';
+      const identity = tabIdentity();
+      if (st.me && identity) {
+        // 이 자료에 전에 입장한 적이 있음
+        if (!S.joined) {
+          S.joined = true;
+          buildMain();
+        }
+        applyState(st);
+      } else if (S.joined && identity) {
+        await join(identity, 'quiet');
+      } else {
+        S.joined = false;
+        S.state = st;
+        renderJoin();
+      }
+      toast('교수님이 다른 강의자료로 수업을 시작해서 "' + st.lecture.title + '" 자료로 넘어왔어요.');
+    } catch (e) {
+      // 다음 주기에 다시 시도
+    } finally {
+      switching = false;
     }
   }
 
@@ -236,13 +323,35 @@
   }
 
   async function loadNote() {
+    const target = S.noteCode || code;
     try {
-      S.note = await api(base + '/note?deviceId=' + deviceId);
+      const note = await api('/api/lectures/' + target + '/note?deviceId=' + deviceId);
+      if (target !== (S.noteCode || code)) return; // 그 사이 다른 자료를 고름
+      S.note = note;
       S.noteError = null;
     } catch (err) {
+      if (target !== (S.noteCode || code)) return;
       S.noteError = err.message;
     }
     if (S.tab === 'note') render();
+  }
+
+  /** 복습노트 탭: 이 강의에서 내가 입장했던 강의자료가 여러 개면 골라 볼 수 있다 */
+  function noteFilePicker() {
+    const mine = (S.state.files || []).filter((f) => f.mine);
+    if (mine.length < 2) return null;
+    const current = S.noteCode || code;
+    return h('div', { class: 'row wrap', role: 'group', 'aria-label': '복습노트를 볼 강의자료' }, mine.map((f) => h('button', {
+      class: 'chip' + (f.code === current ? ' on' : ''),
+      onclick: () => {
+        if (f.code === current) return;
+        S.noteCode = f.code === code ? null : f.code;
+        S.note = null;
+        S.noteError = null;
+        render();
+        loadNote();
+      },
+    }, icon('file', 13), (f.week ? f.week + '주차 · ' : '') + f.title)));
   }
 
   // ───────────────────────── 화면 조각 ─────────────────────────
@@ -304,7 +413,8 @@
       a.engine === 'professor'
         ? h('span', { class: 'prof' }, icon('check', 13), ' 교수님이 확인한 답변')
         : 'AI 답변 · 강의자료 기반' + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
-    box.append(h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a'));
+    // 근거 슬라이드가 없는 답(교수님이 직접 적은 답 등)은 sourceChips 가 null 이라, null 을 건너뛰는 CH.add 로 붙인다
+    CH.add(box, [h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a')]);
 
     const struggling = c.feedback === 'confused' || c.feedback === 'still';
     const detailKey = 'detail:' + c.id;
@@ -435,13 +545,15 @@
   }
 
   function renderNote() {
-    if (S.noteError) return h('div', { class: 'notice-bar error' }, S.noteError);
-    if (!S.note) return h('div', { class: 'empty' }, '복습노트를 만드는 중…');
+    const picker = noteFilePicker();
+    if (S.noteError) return [picker, h('div', { class: 'notice-bar error' }, S.noteError)];
+    if (!S.note) return [picker, h('div', { class: 'empty' }, '복습노트를 만드는 중…')];
     const n = S.note;
     const lec = n.lecture;
-    const out = [];
+    const out = [picker];
     out.push(h('div', { class: 'note-head' },
       h('h2', null, (lec.week ? lec.week + '주차 ' : '') + '나의 복습노트'),
+      h('p', { class: 'small', style: 'font-weight:600' }, lec.title),
       h('p', { class: 'small muted' }, n.ready ? '수업이 끝나 복습노트가 완성됐어요.' : '수업이 끝나면 최종본이 돼요. 지금까지의 내용을 미리 볼 수 있어요.')));
     out.push(h('div', { class: 'row' },
       h('button', { class: 'btn sm', onclick: async () => toast((await copyText(n.text)) ? '복습노트를 복사했어요.' : '복사하지 못했어요.') }, icon('copy', 15), '텍스트 복사'),
@@ -506,7 +618,10 @@
       h('div', { class: 'sub' },
         h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status]),
         h('span', null, st.me.nickname),
-        h('span', null, '· 입장 ' + st.joined + '명')));
+        h('span', null, '· 입장 ' + st.joined + '명'),
+        ACCOUNT
+          ? h('button', { class: 'leave', onclick: logout }, '로그아웃')
+          : h('button', { class: 'leave', title: '이 기기로 다른 사람이 입장할 때 눌러 주세요', onclick: leave }, '다른 사람으로 입장')));
 
     const tab = (id, label, ic) => h('button', {
       class: 'tab' + (S.tab === id ? ' on' : ''), role: 'tab', 'aria-selected': S.tab === id ? 'true' : 'false',
@@ -525,6 +640,26 @@
     els.composer.hidden = S.tab === 'note';
     renderSuggest();
     updateComposer();
+  }
+
+  /** 한 기기를 여러 사람이 쓸 때: 입장 화면으로 돌아가 다른 학번·이름으로 들어올 수 있게 한다 */
+  function leave() {
+    joinedAs = null;
+    tab.del('ch_identity');
+    S.joined = false;
+    S.sig = '';
+    S.note = null;
+    S.noteCode = null;
+    renderJoin(true);
+  }
+
+  async function logout() {
+    try {
+      await api('/api/student/logout', { method: 'POST', body: {} });
+    } catch (err) {
+      // 쿠키가 이미 없어도 첫 화면으로 간다
+    }
+    location.href = '/?role=student';
   }
 
   function buildMain() {
@@ -558,9 +693,11 @@
       h('span', { class: 'small muted', style: 'margin-left:8px' }, '지금 ' + S.state.joined + '명 입장'));
   }
 
-  function renderJoin() {
+  /** blank: 다른 사람이 입장하려는 경우라 앞 사람의 학번·이름을 채우지 않는다 */
+  function renderJoin(blank) {
     const lec = S.state.lecture;
-    const remembered = savedIdentity() || { studentNo: '', name: '' };
+    const prefill = blank === true ? null : tabIdentity() || savedIdentity();
+    const remembered = prefill || { studentNo: '', name: '' };
     document.title = lectureLine(lec) + ' · Class Helper';
 
     const noInput = h('input', { class: 'input', id: 'join-no', inputmode: 'numeric', autocomplete: 'off', maxlength: '10', placeholder: '20221234', value: remembered.studentNo });
@@ -571,7 +708,8 @@
       h('label', { class: 'field', for: 'join-no' }, h('span', null, '학번'), noInput),
       h('label', { class: 'field', for: 'join-name' }, h('span', null, '이름'), nameInput),
       error,
-      button);
+      button,
+      prefill ? h('p', { class: 'tiny muted', style: 'text-align:center' }, '이 기기에서 전에 입장한 학번·이름이에요. 다른 사람이면 고쳐서 입장해 주세요.') : null);
     [noInput, nameInput].forEach((el) => el.addEventListener('input', () => { error.textContent = ''; }));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -608,12 +746,22 @@
 
   async function init() {
     try {
+      // 입장 코드 → 지금 보여 줄 강의자료 (수업 중인 자료, 없으면 마지막으로 수업한 자료)
+      const [entered, info] = await Promise.all([api('/api/enter/' + entryCode), api('/api/info')]);
+      ACCOUNT = Boolean(info.student && info.student.loginEnabled);
+      code = entered.lectureCode;
+      base = '/api/lectures/' + code;
       const [st, slideData] = await Promise.all([api(base + '/state?deviceId=' + deviceId), api(base + '/slides')]);
       S.slides = slideData.slides;
-      if (st.me) {
+      // 이 탭에서 입장했던 사람이 새로 고친 경우에만 바로 들어간다. 새 탭·다른 사람은 입장 화면부터 본다.
+      if (st.me && tabIdentity()) {
         S.joined = true;
         buildMain();
         applyState(st);
+      } else if (ACCOUNT) {
+        // 로그인한 계정으로 바로 입장 (학번·이름은 서버가 계정에서 가져온다)
+        S.state = st;
+        if (!(await join({}, 'quiet'))) throw new Error('입장하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
       } else {
         S.state = st;
         renderJoin();

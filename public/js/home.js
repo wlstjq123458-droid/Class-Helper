@@ -1,0 +1,153 @@
+/* 첫 화면: 학생용 / 교수용을 고르고 로그인한다. 아이디·비밀번호는 서버로만 보내고 이 화면에는 저장하지 않는다. */
+(function () {
+  'use strict';
+  const { h, clear, icon, api, toast, courseLine, lectureLine } = CH;
+
+  const panel = document.getElementById('panel');
+  const tabs = [...document.querySelectorAll('.home-card .seg button')];
+  const params = new URLSearchParams(location.search);
+
+  // 로그인한 뒤 돌아갈 곳. 우리 화면의 주소 꼴만 받는다 (다른 사이트로 보내는 주소가 들어와도 따르지 않는다)
+  const NEXT_OK = {
+    student: /^\/j\/[A-Za-z0-9]{4,8}\/?(\?u=[A-Za-z0-9]{1,20})?$/,
+    professor: /^\/p(\/[A-Za-z0-9]{4,8}(\/edit)?)?\/?$/,
+  };
+  const wanted = params.get('next') || '';
+  const nextFor = (role) => (NEXT_OK[role].test(wanted) ? wanted : null);
+
+  const remembered = (() => { try { return localStorage.getItem('ch_role'); } catch (e) { return null; } })();
+  let role = ['student', 'professor'].includes(params.get('role')) ? params.get('role') : remembered === 'professor' ? 'professor' : 'student';
+  let info = null;
+
+  // 서버가 계정 정보를 주지 않으면(예전 서버) 로그인이 꺼진 것으로 본다
+  const account = (r) => (info && info[r]) || { loginEnabled: false, loggedIn: false };
+  const needsLogin = (r) => account(r).loginEnabled && !account(r).loggedIn;
+
+  function loginForm(r) {
+    const student = r === 'student';
+    const id = h('input', { class: 'input', name: 'id', autocomplete: 'username', autocapitalize: 'off', spellcheck: 'false', maxlength: '40', inputmode: student ? 'numeric' : null, placeholder: student ? '학번' : '교수 아이디', required: true });
+    const password = h('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', maxlength: '100', placeholder: '비밀번호', required: true });
+    const error = h('p', { class: 'small', style: 'color:var(--danger);min-height:1.2em', role: 'alert' });
+    const button = h('button', { class: 'btn primary block', type: 'submit', style: 'min-height:46px;font-size:15px' }, student ? '학생으로 로그인' : '교수로 로그인');
+    const form = h('form', { class: 'home-form', novalidate: true },
+      h('label', { class: 'field' }, h('span', null, student ? '아이디 (학번)' : '아이디'), id),
+      h('label', { class: 'field' }, h('span', null, '비밀번호'), password),
+      error,
+      button);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!id.value.trim() || !password.value) {
+        error.textContent = '아이디와 비밀번호를 입력해 주세요.';
+        return;
+      }
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await api('/api/' + r + '/login', { method: 'POST', body: { id: id.value.trim(), password: password.value } });
+        const next = nextFor(r) || (student ? null : '/p');
+        if (next) {
+          location.href = next;
+          return;
+        }
+        await load(); // 학생: 입장 코드를 넣는 화면으로
+      } catch (err) {
+        error.textContent = err.message;
+        password.value = '';
+        password.focus();
+        button.disabled = false;
+      }
+    });
+    setTimeout(() => id.focus(), 0);
+    return [
+      h('p', { class: 'muted small home-note' }, student
+        ? '로그인한 뒤 QR 코드나 입장 코드로 수업에 들어가요. 질문은 임시 닉네임으로 올라가서 다른 학생과 교수님은 누가 썼는지 알 수 없어요.'
+        : '강의와 강의자료를 관리하고 수업 화면을 여는 곳이에요.'),
+      form,
+    ];
+  }
+
+  const logoutLink = (r) => (account(r).loginEnabled ? h('button', {
+    class: 'home-logout',
+    onclick: async () => {
+      try { await api('/api/' + r + '/logout', { method: 'POST', body: {} }); } catch (err) { /* 쿠키가 이미 없어도 화면은 로그인으로 돌린다 */ }
+      load();
+    },
+  }, '로그아웃') : null);
+
+  /** 학생: 입장 코드를 넣거나, 지금 수업 중인 강의를 골라 들어간다 */
+  async function studentHome() {
+    const input = h('input', { class: 'input mono', maxlength: '8', autocomplete: 'off', 'aria-label': '입장 코드', placeholder: '입장 코드', style: 'text-transform:uppercase;flex:1' });
+    const form = h('form', { class: 'row' }, input, h('button', { class: 'btn primary', type: 'submit' }, '입장'));
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = input.value.trim().toUpperCase();
+      if (/^[A-Z0-9]{4,8}$/.test(code)) location.href = '/j/' + code;
+      else toast('입장 코드는 영문과 숫자 4~8자예요', 'error');
+    });
+    const live = h('div', { class: 'home-live' });
+    clear(panel,
+      h('p', { class: 'muted small home-note' }, '교수님 화면의 QR 코드를 찍거나, 화면에 보이는 입장 코드를 넣어 주세요.'),
+      form,
+      live,
+      logoutLink('student'));
+    setTimeout(() => input.focus(), 0);
+    try {
+      const { lectures } = await api('/api/lectures');
+      const seen = new Set();
+      const now = lectures.filter((l) => l.status === 'live' && !seen.has(l.joinCode) && seen.add(l.joinCode));
+      clear(live,
+        h('div', { class: 'section-label', style: 'margin:16px 0 6px' }, '지금 수업 중인 강의'),
+        now.length
+          ? now.map((l) => h('a', { class: 'home-lecture', href: '/j/' + l.joinCode },
+              h('span', { class: 'pill live' }, '수업 중'),
+              h('span', { class: 't' }, courseLine(l) + ' · ' + lectureLine(l)),
+              icon('right', 16)))
+          : h('p', { class: 'muted small' }, '지금은 수업 중인 강의가 없어요. 교수님이 수업을 시작하면 여기에 나타나요.'));
+    } catch (err) {
+      // 목록은 보조 기능이라 실패해도 입장 코드로 들어갈 수 있다
+    }
+  }
+
+  function professorHome() {
+    clear(panel,
+      h('p', { class: 'muted small home-note' }, account('professor').loginEnabled ? '교수로 로그인되어 있어요.' : '지금은 교수 화면이 로그인 없이 열려요.'),
+      h('a', { class: 'btn primary block', href: '/p', style: 'min-height:46px;font-size:15px' }, icon('screen', 17), '교수 화면 열기'),
+      logoutLink('professor'));
+  }
+
+  function render() {
+    tabs.forEach((b) => {
+      const on = b.dataset.role === role;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (!info) return;
+    if (needsLogin(role)) clear(panel, loginForm(role));
+    else if (role === 'student') studentHome();
+    else professorHome();
+  }
+
+  async function load() {
+    try {
+      info = await api('/api/info');
+      // 이미 로그인한 상태로 "로그인이 필요한 화면"에서 넘어왔으면 바로 그 화면으로 돌려보낸다
+      const next = nextFor(role);
+      if (next && !needsLogin(role) && account(role).loginEnabled) {
+        location.replace(next);
+        return;
+      }
+      render();
+    } catch (err) {
+      clear(panel, h('p', { class: 'notice-bar error', style: 'margin-top:16px' }, err.message));
+    }
+  }
+
+  tabs.forEach((b) => b.addEventListener('click', () => {
+    role = b.dataset.role;
+    try { localStorage.setItem('ch_role', role); } catch (e) { /* 기억하지 못해도 지장 없다 */ }
+    render();
+  }));
+
+  render();
+  load();
+})();

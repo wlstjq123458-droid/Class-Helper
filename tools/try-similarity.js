@@ -11,7 +11,7 @@ const aliasMap = buildAliasMap(sampleLecture.aliases);
 const index = buildIndex(sampleLecture.slides, aliasMap);
 
 function show(question) {
-  const q = analyze(question, aliasMap);
+  const q = analyze(question, aliasMap, index);
   const hits = search(index, q.feats, 3, q.intent);
   const hitText = hits.map((h) => `p.${h.no}(${h.score.toFixed(2)}, cov ${h.coverage.toFixed(2)}, w${h.wordHits})`).join('  ');
   console.log(`Q: ${question}\n   의도=${q.intent}  단어=[${tokenize(question, aliasMap).join(', ')}]\n   검색: ${hitText || '(없음)'}`);
