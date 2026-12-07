@@ -93,13 +93,11 @@ async function measure(model, port) {
     // 동작 기록에서 이 수업의 AI 호출을 종류별로 더한다
     const kinds = { answer: { calls: 0, input: 0, output: 0 }, detail: { calls: 0, input: 0, output: 0 }, note: { calls: 0, input: 0, output: 0 } };
     let failed = 0;
-    let questions = 0;
     const logDir = path.join(dataDir, 'logs');
     for (const file of fs.existsSync(logDir) ? fs.readdirSync(logDir) : []) {
       for (const line of fs.readFileSync(path.join(logDir, file), 'utf8').split('\n')) {
         if (!line) continue;
         const e = JSON.parse(line);
-        if (e.type === 'question' && e.simulated && e.result !== 'blocked') questions++;
         if (e.type === 'ai.error') failed++;
         if (e.type !== 'ai.call' || e.engine !== 'claude' || !kinds[e.kind]) continue;
         kinds[e.kind].calls++;
@@ -108,7 +106,8 @@ async function measure(model, port) {
       }
     }
     const final = (await call('GET', L + '/dashboard')).data;
-    return { model, kinds, failed, questions, clusters: final.clusters.length, noSource: final.clusters.filter((c) => c.status === 'no_source').length };
+    // 질문 수는 직접 입력한 질문과 "나도 궁금해요"를 합친 것 (측정용 학생의 참여 포함)
+    return { model, kinds, failed, questions: final.stats.questionEvents, clusters: final.clusters.length, noSource: final.clusters.filter((c) => c.status === 'no_source').length };
   } finally {
     app.kill();
     await sleep(500);

@@ -104,11 +104,15 @@
     if (S.tab === 'note') loadNote();
   }
 
+  let hiddenTicks = 0;
   async function poll() {
-    if (document.hidden || S.sending) return;
+    if (S.sending) return;
+    // 화면이 가려져 있어도 가끔은 확인한다 (교수 화면의 "입장 인원"에서 빠지지 않도록). 보일 때는 2초마다.
+    if (document.hidden && ++hiddenTicks % 4 !== 0) return;
+    if (!document.hidden) hiddenTicks = 0;
     try {
       const from = code;
-      const st = await api(base + '/state?deviceId=' + deviceId);
+      const st = await api(base + '/state?deviceId=' + deviceId + (document.hidden ? '&hidden=1' : ''));
       if (from !== code) return; // 응답을 기다리는 사이 다른 자료로 넘어감
       if (st.follow && st.follow !== code) {
         await switchTo(st.follow);
@@ -618,7 +622,7 @@
       h('div', { class: 'sub' },
         h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status]),
         h('span', null, st.me.nickname),
-        h('span', null, '· 입장 ' + st.joined + '명'),
+        status === 'ended' ? null : h('span', null, '· 지금 ' + st.joined + '명 입장'),
         ACCOUNT
           ? h('button', { class: 'leave', onclick: logout }, '로그아웃')
           : h('button', { class: 'leave', title: '이 기기로 다른 사람이 입장할 때 눌러 주세요', onclick: leave }, '다른 사람으로 입장')));
@@ -767,7 +771,13 @@
         renderJoin();
       }
       setInterval(poll, 2000);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+      // 화면이 다시 보이면 바로 새로 읽고, 가려질 때는 "가려진 탭"이라고 한 번 알려 둔다 (입장 인원에서 빠지지 않게)
+      document.addEventListener('visibilitychange', () => { hiddenTicks = document.hidden ? 3 : 0; poll(); });
+      // 창을 닫거나 다른 주소로 떠날 때 알려서, 교수 화면의 입장 인원에서 바로 빠지게 한다
+      window.addEventListener('pagehide', () => {
+        if (!S.joined || !navigator.sendBeacon) return;
+        navigator.sendBeacon(base + '/leave', JSON.stringify({ deviceId }));
+      });
     } catch (err) {
       clear(app, h('div', { class: 'join' },
         h('div', { class: 'brand' }, 'Class Helper'),

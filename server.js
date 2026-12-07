@@ -114,6 +114,7 @@ function cleanDeviceId(value) {
 function studentOr401(lecture, deviceId) {
   const student = classroom.findStudent(lecture, cleanDeviceId(deviceId));
   if (!classroom.hasIdentity(student)) throw httpError(401, '먼저 학번과 이름을 입력하고 수업에 입장해 주세요.');
+  classroom.markPresent(lecture, student);
   return student;
 }
 
@@ -290,7 +291,18 @@ route('GET', api('/state'), ({ params, query }) => {
   const lecture = lectureOr404(params[0]);
   const deviceId = query.get('deviceId') ? cleanDeviceId(query.get('deviceId')) : null;
   const student = deviceId ? classroom.findStudent(lecture, deviceId) : null;
+  // 학생 화면이 2초마다 여기를 부른다. 그때마다 "지금 들어와 있음"으로 표시해서 입장 인원을 센다.
+  // hidden=1 은 화면이 가려진 탭이라는 뜻이다. 그런 탭은 확인이 드물게 오므로 더 오래 기다려 준다.
+  if (classroom.hasIdentity(student)) classroom.markPresent(lecture, student, query.get('hidden') === '1');
   return classroom.studentState(lecture, student, deviceId);
+});
+
+// 학생이 창을 닫을 때 학생 화면이 알려 준다 → 입장 인원에서 바로 뺀다
+route('POST', api('/leave'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  classroom.markLeft(lecture, classroom.findStudent(lecture, cleanDeviceId(body.deviceId)));
+  return { ok: true };
 });
 
 route('POST', api('/join'), async ({ req, params }) => {
@@ -505,8 +517,18 @@ route('DELETE', /^\/api\/admin\/accounts\/(professor|student)\/([A-Za-z0-9_-]{3,
 });
 
 // 토큰 사용량 (관리자만): 강의자료별 누적과, 동작 기록에 남은 AI 호출의 날짜별·종류별 합계
-// 가격은 공개 가격표(2026-11 확인, 100만 토큰당 달러)이고 예상 비용을 어림하는 데만 쓴다
-const PRICE_PER_MTOK = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] };
+// 가격은 lib/ai.js 의 모델 목록에 있는 공개 가격표이고 예상 비용을 어림하는 데만 쓴다
+const PRICE_PER_MTOK = Object.fromEntries(ai.MODEL_CHOICES.map((m) => [m.id, m.price]));
+
+// 사용할 AI 모델 바꾸기 (관리자만). 다음 질문부터 적용되고, 이미 만든 답변은 그대로 둔다.
+route('PUT', /^\/api\/admin\/model$/, async ({ req }) => {
+  adminOr401(req);
+  const body = await readJson(req);
+  const result = ai.setModel(String(body.model || ''));
+  if (!result.ok) throw httpError(400, result.message);
+  logger.log('admin.model', { model: ai.modelInfo().model });
+  return { model: ai.modelInfo(), engine: ai.engineInfo() };
+});
 
 route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
   adminOr401(req);
@@ -552,7 +574,7 @@ route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
     });
     if (day.calls || day.mockCalls) days.push(day);
   }
-  return { engine: ai.engineInfo(), lectures, real, mock, days: days.reverse(), logs: logger.info(), prices: PRICE_PER_MTOK };
+  return { engine: ai.engineInfo(), model: ai.modelInfo(), lectures, real, mock, days: days.reverse(), logs: logger.info(), prices: PRICE_PER_MTOK };
 });
 
 // 동작 기록 보기 (관리자만). 기록에는 학번·이름·비밀값이 들어 있지 않다.
@@ -681,6 +703,7 @@ server.on('error', (err) => {
 });
 
 store.load();
+ai.loadSavedModel();
 logger.prune();
 for (const lecture of store.listLectures()) {
   const fixed = classroom.repairNumericTitles(lecture);

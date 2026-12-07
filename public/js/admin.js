@@ -164,7 +164,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제',
+    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -194,7 +194,7 @@
     }
     if (e.type === 'student.join') return '학생 ' + e.student + (e.again ? ' 다시 입장' : ' 입장') + ' · 지금 ' + e.joined + '명';
     if (e.type === 'feedback') return '학생 ' + e.student + ' · ' + e.cluster + ' · ' + ({ understood: '이해됐어요', confused: '아직 모르겠어요', still: '그래도 모르겠어요 → 교수에게' }[e.value] || e.value);
-    if (e.type.startsWith('session.')) return (e.title || '') + ' · 입장 ' + e.joined + '명 · 질문 ' + e.questions + '건';
+    if (e.type.startsWith('session.')) return (e.title || '') + ' · 참여 ' + e.joined + '명 · 질문 ' + e.questions + '건';
     if (e.type === 'lecture.create') return '"' + e.title + '" · ' + e.slides + '쪽' + (e.emptySlides ? ' (글 없는 쪽 ' + e.emptySlides + ')' : '') + ' · ' + (e.source === 'pdf' ? 'PDF' : '직접 입력');
     if (e.type === 'request.fail' || e.type === 'server.error') return [e.method, e.path, e.status, e.message].filter((v) => v != null).join(' · ');
     if (e.type === 'admin.account.add' || e.type === 'admin.account.remove') return ({ professor: '교수', student: '학생' }[e.role] || '') + ' 계정';
@@ -379,7 +379,36 @@
       h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),
       sub ? h('div', { class: 'tiny muted', style: 'margin-top:2px' }, sub) : null);
     const model = u.engine.engine === 'claude' ? u.engine.model : '모의 엔진';
+    const m = u.model;
+    const pick = async (id) => {
+      if (id === m.model || A.modelBusy) return;
+      A.modelBusy = true;
+      render();
+      try {
+        const data = await adminApi('/api/admin/model', { method: 'PUT', body: { model: id } });
+        A.usage.model = data.model;
+        A.usage.engine = data.engine;
+        toast('이제부터 ' + data.model.choices.find((c) => c.id === data.model.model).name + ' 모델이 답해요. 이미 만든 답변은 그대로 둬요.');
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        A.modelBusy = false;
+        render();
+      }
+    };
     return [
+      h('h2', { style: 'margin-bottom:8px' }, 'AI 모델'),
+      h('div', { class: 'card', style: 'margin-bottom:22px' },
+        h('div', { class: 'model-choices', role: 'radiogroup', 'aria-label': '사용할 AI 모델' }, m.choices.map((c) => {
+          const on = c.id === m.model;
+          return h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: 'model-choice' + (on ? ' on' : ''), disabled: A.modelBusy, onclick: () => pick(c.id) },
+            h('span', { class: 'n' }, c.name, on ? h('span', { class: 'pill live' }, '사용 중') : null),
+            h('span', { class: 'd' }, c.note),
+            h('span', { class: 'p' }, '입력 $' + c.price[0] + ' · 출력 $' + c.price[1] + ' (100만 토큰당)'));
+        })),
+        h('p', { class: 'tiny muted', style: 'margin-top:10px' },
+          '고르면 다음 질문부터 바로 적용되고, 서버를 다시 켜도 유지돼요. 같은 수업으로 재 보면 토큰 수는 세 모델이 거의 같고 비용이 달라요.',
+          u.engine.engine === 'claude' ? '' : ' 지금은 모의 엔진으로 동작 중이라, 이 선택은 Claude가 켜졌을 때 쓰여요.')),
       h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
         h('span', { class: 'small muted' }, '지금 AI 엔진: ', h('b', null, model), ' · 동작 기록에 남아 있는 최근 ' + u.logs.keepDays + '일의 AI 호출을 더한 값이에요.'),
         h('span', { class: 'spacer' }),
@@ -406,7 +435,7 @@
       h('h2', { style: 'margin:22px 0 8px' }, '강의자료별 누적'),
       h('div', { class: 'card' },
         h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },
-          h('thead', null, h('tr', null, h('th', null, '강의자료'), h('th', { class: 'num' }, '입장'), h('th', { class: 'num' }, '질문'), h('th', { class: 'num' }, '묶음'), h('th', { class: 'num' }, 'AI 호출'), h('th', { class: 'num' }, '토큰'), h('th', { class: 'num' }, '질문당 토큰'))),
+          h('thead', null, h('tr', null, h('th', null, '강의자료'), h('th', { class: 'num' }, '참여'), h('th', { class: 'num' }, '질문'), h('th', { class: 'num' }, '묶음'), h('th', { class: 'num' }, 'AI 호출'), h('th', { class: 'num' }, '토큰'), h('th', { class: 'num' }, '질문당 토큰'))),
           h('tbody', null, u.lectures.map((l) => h('tr', null,
             h('td', null, l.course + ' · ' + l.title, ' ', h('span', { class: 'mono tiny muted' }, l.code)),
             h('td', { class: 'num' }, num(l.joined)), h('td', { class: 'num' }, num(l.questions)), h('td', { class: 'num' }, num(l.clusters)), h('td', { class: 'num' }, num(l.aiCalls)),
@@ -442,7 +471,7 @@
       h('div', { class: 'row wrap', style: 'margin-bottom:12px' },
         select,
         d ? statusPill(d.session.status) : null,
-        d ? h('span', { class: 'small muted' }, '입장 ' + d.joined + '명') : null,
+        d ? h('span', { class: 'small muted' }, '참여 ' + d.joined + '명') : null,
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', onclick: () => { loadQuestions(); loadAudit(); } }, icon('refresh', 15), '새로 고침')),
       h('h2', { style: 'margin-bottom:8px' }, '질문 목록'),
