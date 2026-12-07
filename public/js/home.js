@@ -15,8 +15,10 @@
   const wanted = params.get('next') || '';
   const nextFor = (role) => (NEXT_OK[role].test(wanted) ? wanted : null);
 
-  const remembered = (() => { try { return localStorage.getItem('ch_role'); } catch (e) { return null; } })();
-  let role = ['student', 'professor'].includes(params.get('role')) ? params.get('role') : remembered === 'professor' ? 'professor' : 'student';
+  // 첫 화면은 열 때마다 처음 상태에서 시작한다: 학생용 탭, 로그인 전. (마지막에 보던 탭이나 로그인 상태를 이어 가지 않는다)
+  // 로그인이 필요한 화면에서 넘어온 경우에만 주소의 role 값으로 그 탭을 먼저 보여 준다.
+  let role = ['student', 'professor'].includes(params.get('role')) ? params.get('role') : 'student';
+  try { localStorage.removeItem('ch_role'); } catch (e) { /* 예전 버전이 남긴 값 정리 */ }
   let info = null;
 
   // 서버가 계정 정보를 주지 않으면(예전 서버) 로그인이 꺼진 것으로 본다
@@ -49,7 +51,7 @@
           location.href = next;
           return;
         }
-        await load(); // 학생: 입장 코드를 넣는 화면으로
+        await load(false); // 학생: 방금 한 로그인을 유지한 채 입장 코드를 넣는 화면으로
       } catch (err) {
         error.textContent = err.message;
         password.value = '';
@@ -69,8 +71,7 @@
   const logoutLink = (r) => (account(r).loginEnabled ? h('button', {
     class: 'home-logout',
     onclick: async () => {
-      try { await api('/api/' + r + '/logout', { method: 'POST', body: {} }); } catch (err) { /* 쿠키가 이미 없어도 화면은 로그인으로 돌린다 */ }
-      load();
+      load(true);
     },
   }, '로그아웃') : null);
 
@@ -134,15 +135,16 @@
     else professorHome();
   }
 
-  async function load() {
+  /**
+   * 화면에 필요한 정보를 읽어 그린다.
+   * fresh=true: 첫 화면을 열었거나 새로 고친 경우. 남아 있던 로그인을 끝내고 로그인 칸부터 보여 준다.
+   */
+  async function load(fresh) {
     try {
-      info = await api('/api/info');
-      // 이미 로그인한 상태로 "로그인이 필요한 화면"에서 넘어왔으면 바로 그 화면으로 돌려보낸다
-      const next = nextFor(role);
-      if (next && !needsLogin(role) && account(role).loginEnabled) {
-        location.replace(next);
-        return;
+      if (fresh) {
+        await Promise.all(['student', 'professor'].map((r) => api('/api/' + r + '/logout', { method: 'POST', body: {} }).catch(() => null)));
       }
+      info = await api('/api/info');
       render();
     } catch (err) {
       clear(panel, h('p', { class: 'notice-bar error', style: 'margin-top:16px' }, err.message));
@@ -151,10 +153,11 @@
 
   tabs.forEach((b) => b.addEventListener('click', () => {
     role = b.dataset.role;
-    try { localStorage.setItem('ch_role', role); } catch (e) { /* 기억하지 못해도 지장 없다 */ }
     render();
   }));
 
   render();
-  load();
+  load(true);
+  // 뒤로 가기로 돌아왔을 때도(브라우저가 예전 화면을 그대로 되살리는 경우) 처음 상태로 다시 시작한다
+  window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
 })();
