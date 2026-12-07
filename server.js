@@ -29,6 +29,7 @@ const admin = require('./lib/admin');
 const { professor, student, MIN_PASSWORD } = require('./lib/auth');
 const eclass = require('./lib/eclass');
 const logger = require('./lib/logger');
+const envcheck = require('./lib/envcheck');
 
 const PORT = Number(process.env.PORT) || 4100;
 const HOST = process.env.HOST || '0.0.0.0'; // 휴대폰에서 접속하려면 모든 네트워크에서 받아야 한다
@@ -143,7 +144,15 @@ const route = (method, pattern, handler) => routes.push({ method, pattern, handl
 const CODE = '([A-Za-z0-9]{4,8})';
 const api = (suffix) => new RegExp(`^/api/lectures/${CODE}${suffix}$`);
 
+// 로그인·관리자 설정을 서버가 받았는지 (이름과 모양만. 값은 넣지 않는다)
+const setupCheck = () => envcheck.check(process.env, {
+  ADMIN_PASSWORD: admin.enabled() ? null : `${admin.MIN_PASSWORD_LENGTH}자 이상이어야 해요`,
+  PROFESSOR_ID: professor.idProblem(),
+  STUDENT_ID: student.idProblem(),
+});
+
 route('GET', /^\/api\/info$/, ({ req }) => ({
+  setup: setupCheck(),
   publicUrl: PUBLIC_URL || null,
   lanUrls: lanUrls(),
   port: PORT,
@@ -771,6 +780,8 @@ ai.getClient().then(() => {
     console.log(`  교수 로그인         ${professor.enabled() ? '켜짐 (계정 ' + professor.list().length + '개)' : '꺼짐 · 교수 화면은 이 PC에서만 로그인 없이 열려요. ' + (professor.problem() || '.env 에 PROFESSOR_ID, PROFESSOR_PASSWORD 를 설정하면 켜져요')}`);
     console.log(`  학생 로그인         ${student.enabled() ? '켜짐 (계정 ' + student.list().length + '개) · 로그인한 계정의 학번으로 입장해요' : '꺼짐 · QR 로 들어와 학번·이름을 적고 입장해요. ' + (student.problem() || '.env 에 STUDENT_ID, STUDENT_PASSWORD 를 설정하면 켜져요')}`);
     console.log(`  관리자 모드         ${admin.enabled() ? '켜짐 (/admin)' : '꺼짐 · .env 에 ADMIN_PASSWORD 를 설정하면 켜져요'}`);
+    for (const item of setupCheck()) if (item.state !== 'ok' && item.state !== 'missing') console.log(`    · ${item.name}: ${item.hint}`);
+    for (const item of setupCheck()) if (item.state === 'missing' && !/받지 못했어요/.test(item.hint)) console.log(`    · ${item.name}: ${item.hint}`);
     console.log(`  AI 엔진             ${engine.engine === 'claude' ? 'Claude (' + engine.model + ')' : '모의 엔진'}${engine.note ? ' · ' + engine.note : ''}`);
     if (engine.engine === 'claude' && engine.apiUrl) console.log(`  API 주소            ${engine.apiUrl}`);
     const lms = eclass.status();
