@@ -150,7 +150,9 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   engine: ai.engineInfo(),
   sampleCode: store.SAMPLE_CODE,
   adminEnabled: admin.enabled(),
-  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req) },
+  theme: currentTheme().id,
+  // open: 교수 계정이 없을 때 이 요청이 로그인 없이 교수 화면을 쓸 수 있는지 (서버를 켠 PC 에서만 그렇다)
+  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req) },
   // loggedIn 은 그 역할로 직접 로그인했는지만 본다. (교수 로그인으로 학생 화면을 열어 볼 수는 있어도, 학생으로 로그인한 것은 아니다)
   student: { loginEnabled: student.enabled(), loggedIn: student.signedIn(req) },
   eclass: { ...eclass.status(), local: fromThisPc(req) },
@@ -420,13 +422,20 @@ const PROFESSOR_PAGE = /^\/p(\/|$)/; // 교수 화면: /p, /p/코드, /p/코드/
 
 const STUDENT_PAGE = new RegExp(`^/j/${CODE}/?$`); // 학생 화면
 
-/** 교수 화면을 써도 되는 요청인지: 교수 로그인이 꺼져 있거나, 교수로 로그인했거나 */
-const professorAllowed = (req) => !professor.enabled() || professor.signedIn(req);
+/**
+ * 교수 화면을 써도 되는 요청인지.
+ *   교수 계정이 있으면: 교수로 로그인한 요청만
+ *   교수 계정이 없으면: 서버를 켠 PC 에서 온 요청만 (내 컴퓨터에서 시연할 때는 로그인 없이 열린다)
+ * 계정을 설정하지 않은 채 배포해도 다른 사람이 교수 화면을 열어 강의를 지우거나 수업을 끝낼 수 없게 한다.
+ */
+const professorAllowed = (req) => (professor.enabled() ? professor.signedIn(req) : fromThisPc(req));
 /** 학생 화면에 들어와도 되는 요청인지. 교수로 로그인한 사람도 학생 화면을 열어 볼 수 있다 (QR 창의 "이 기기에서 학생 화면 열기") */
 const studentAllowed = (req) => !student.enabled() || student.signedIn(req) || professor.signedIn(req);
 
 function loginRequired(role) {
-  const err = httpError(401, role === 'student' ? '학생 로그인이 필요해요.' : '교수 로그인이 필요해요.');
+  const err = httpError(401, role === 'student' ? '학생 로그인이 필요해요.'
+    : professor.enabled() ? '교수 로그인이 필요해요.'
+      : '교수 계정이 설정되지 않아 교수 화면은 서버를 켠 컴퓨터에서만 열 수 있어요. 서버의 환경 변수 PROFESSOR_ID, PROFESSOR_PASSWORD 를 설정해 주세요.');
   err.login = role; // 화면이 첫 화면(로그인)으로 보내는 신호
   throw err;
 }
@@ -519,6 +528,45 @@ route('DELETE', /^\/api\/admin\/accounts\/(professor|student)\/([A-Za-z0-9_-]{3,
 // 토큰 사용량 (관리자만): 강의자료별 누적과, 동작 기록에 남은 AI 호출의 날짜별·종류별 합계
 // 가격은 lib/ai.js 의 모델 목록에 있는 공개 가격표이고 예상 비용을 어림하는 데만 쓴다
 const PRICE_PER_MTOK = Object.fromEntries(ai.MODEL_CHOICES.map((m) => [m.id, m.price]));
+
+// 화면(UI) 스타일. 기본 화면(app.css)은 그대로 두고, 고른 스타일의 파일을 /theme.css 로 덧붙여 내려 준다.
+// 스타일을 더 만들려면 public/css 에 파일을 추가하고 이 목록에 한 줄을 더한다.
+const THEMES = [
+  { id: 'default', name: '기본', note: '처음부터 쓰던 파란색 화면이에요.', file: null, colors: ['#3d5af1', '#edf0ff', '#f4f5f9'] },
+  { id: 'dsu', name: 'DSU 레드', note: '학교 색에 맞춘 빨간색 화면이에요.', file: 'theme-dsu.css', colors: ['#a3162e', '#fbeaed', '#f7f4f4'] },
+];
+const currentTheme = () => THEMES.find((t) => t.id === store.getSetting('theme')) || THEMES[0];
+const themeInfo = () => ({ theme: currentTheme().id, themes: THEMES.map(({ id, name, note, colors }) => ({ id, name, note, colors })) });
+
+route('GET', /^\/theme\.css$/, ({ res }) => {
+  const theme = currentTheme();
+  let css = '/* 기본 화면: 덧붙일 스타일 없음 */\n';
+  if (theme.file) {
+    try {
+      css = fs.readFileSync(path.join(PUBLIC_DIR, 'css', theme.file), 'utf8');
+    } catch {
+      css = '/* 화면 스타일 파일을 읽지 못해 기본 화면으로 보여 줍니다 */\n';
+    }
+  }
+  res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Content-Length': Buffer.byteLength(css), 'Cache-Control': 'no-store' });
+  res.end(css);
+});
+
+route('GET', /^\/api\/admin\/theme$/, ({ req }) => {
+  adminOr401(req);
+  return themeInfo();
+});
+
+// 화면 스타일 바꾸기 (관리자만). 모든 사람의 화면에 적용되고, 열려 있는 화면은 새로 고치면 바뀐다.
+route('PUT', /^\/api\/admin\/theme$/, async ({ req }) => {
+  adminOr401(req);
+  const body = await readJson(req);
+  const theme = THEMES.find((t) => t.id === body.theme);
+  if (!theme) throw httpError(400, '고를 수 없는 화면 스타일이에요.');
+  store.setSetting('theme', theme.id);
+  logger.log('admin.theme', { theme: theme.id });
+  return themeInfo();
+});
 
 // 사용할 AI 모델 바꾸기 (관리자만). 다음 질문부터 적용되고, 이미 만든 답변은 그대로 둔다.
 route('PUT', /^\/api\/admin\/model$/, async ({ req }) => {
@@ -627,7 +675,7 @@ function serveStatic(pathname, req, res) {
   const pdf = pathname.match(new RegExp(`^/files/${CODE}\\.pdf$`));
   if (pdf) {
     // PDF 원본은 교수의 강의자료라서 교수 화면에서만 내려 준다 (학생 화면은 원본을 쓰지 않는다)
-    if (!professorAllowed(req)) return sendJson(res, 401, { message: '교수 로그인이 필요해요.', login: 'professor' });
+    if (!professorAllowed(req)) return sendJson(res, 401, { message: '교수 화면에서만 열 수 있어요.', login: 'professor' });
     const lecture = store.getLecture(pdf[1]);
     if (!lecture || !lecture.hasPdf) return sendJson(res, 404, { message: 'PDF가 없어요.' });
     return sendFile(res, store.pdfPath(lecture.code), headOnly);
@@ -720,7 +768,7 @@ ai.getClient().then(() => {
     if (PUBLIC_URL) console.log(`  서비스 주소(QR용)   ${PUBLIC_URL}`);
     else if (lan.length) console.log(`  휴대폰 접속(QR용)   ${lan[0].url}   ← 같은 Wi-Fi 필요`);
     else console.log('  휴대폰 접속(QR용)   네트워크 주소를 찾지 못했어요. Wi-Fi 연결을 확인해 주세요.');
-    console.log(`  교수 로그인         ${professor.enabled() ? '켜짐 (계정 ' + professor.list().length + '개)' : '꺼짐 · 교수 화면이 로그인 없이 열려요. ' + (professor.problem() || '.env 에 PROFESSOR_ID, PROFESSOR_PASSWORD 를 설정하면 켜져요')}`);
+    console.log(`  교수 로그인         ${professor.enabled() ? '켜짐 (계정 ' + professor.list().length + '개)' : '꺼짐 · 교수 화면은 이 PC에서만 로그인 없이 열려요. ' + (professor.problem() || '.env 에 PROFESSOR_ID, PROFESSOR_PASSWORD 를 설정하면 켜져요')}`);
     console.log(`  학생 로그인         ${student.enabled() ? '켜짐 (계정 ' + student.list().length + '개) · 로그인한 계정의 학번으로 입장해요' : '꺼짐 · QR 로 들어와 학번·이름을 적고 입장해요. ' + (student.problem() || '.env 에 STUDENT_ID, STUDENT_PASSWORD 를 설정하면 켜져요')}`);
     console.log(`  관리자 모드         ${admin.enabled() ? '켜짐 (/admin)' : '꺼짐 · .env 에 ADMIN_PASSWORD 를 설정하면 켜져요'}`);
     console.log(`  AI 엔진             ${engine.engine === 'claude' ? 'Claude (' + engine.model + ')' : '모의 엔진'}${engine.note ? ' · ' + engine.note : ''}`);

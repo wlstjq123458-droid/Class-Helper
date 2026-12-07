@@ -109,6 +109,13 @@
   }
 
   function professorHome() {
+    // 교수 계정이 없는 서버: 서버를 켠 PC 에서만 교수 화면이 열린다. 다른 곳(배포한 주소 등)에서는 이유를 알려 준다.
+    if (!account('professor').loginEnabled && !account('professor').open) {
+      clear(panel,
+        h('p', { class: 'notice-bar warn', style: 'margin-top:16px' }, '교수 계정이 아직 설정되지 않았어요.'),
+        h('p', { class: 'muted small', style: 'margin-top:10px' }, '서버의 환경 변수에 PROFESSOR_ID 와 PROFESSOR_PASSWORD 를 넣고 다시 켜면 여기에 로그인 칸이 나와요. 그 전까지 교수 화면은 서버를 켠 컴퓨터에서만 열려요.'));
+      return;
+    }
     clear(panel,
       h('p', { class: 'muted small home-note' }, account('professor').loginEnabled ? '교수로 로그인되어 있어요.' : '지금은 교수 화면이 로그인 없이 열려요.'),
       h('a', { class: 'btn primary block', href: '/p', style: 'min-height:46px;font-size:15px' }, icon('screen', 17), '교수 화면 열기'),

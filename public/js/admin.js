@@ -21,6 +21,7 @@
     accounts: null, // 로그인 계정 목록 (비밀번호는 서버에서도 내려오지 않는다)
     minPassword: 4,
     usage: null, // 토큰 사용량
+    ui: null, // 화면(UI) 스타일 { theme, themes }
   };
 
   /** 관리자 API 호출. 로그인이 풀렸으면 로그인 화면으로 돌아간다. */
@@ -164,7 +165,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경',
+    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -454,9 +455,57 @@
     }
   }
 
+  // ───────────────────────── 화면(UI) 스타일 ─────────────────────────
+
+  async function pickTheme(id) {
+    if (!A.ui || id === A.ui.theme || A.uiBusy) return;
+    A.uiBusy = true;
+    render();
+    try {
+      A.ui = await adminApi('/api/admin/theme', { method: 'PUT', body: { theme: id } });
+      // 이 화면도 바로 새 스타일로 바꾼다 (다른 사람의 화면은 새로 고치면 바뀐다)
+      const link = document.querySelector('link[data-theme]');
+      if (link) link.href = '/theme.css?' + Date.now();
+      toast('"' + A.ui.themes.find((t) => t.id === A.ui.theme).name + '" 화면으로 바꿨어요. 열려 있는 다른 화면은 새로 고치면 바뀌어요.');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      A.uiBusy = false;
+      render();
+    }
+  }
+
+  function uiSection() {
+    const u = A.ui;
+    if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
+    return [
+      h('h2', { style: 'margin-bottom:8px' }, '화면(UI) 스타일'),
+      h('div', { class: 'card' },
+        h('div', { class: 'model-choices', role: 'radiogroup', 'aria-label': '화면 스타일' }, u.themes.map((t) => {
+          const on = t.id === u.theme;
+          return h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: 'model-choice' + (on ? ' on' : ''), disabled: A.uiBusy, onclick: () => pickTheme(t.id) },
+            h('span', { class: 'theme-preview', 'aria-hidden': 'true', style: 'background:' + t.colors[2] },
+              h('span', { class: 'bar', style: 'background:' + t.colors[0] }),
+              h('span', { class: 'body' }, h('i', { style: 'background:' + t.colors[1] }), h('i', { style: 'background:#fff' }), h('b', { style: 'background:' + t.colors[0] }))),
+            h('span', { class: 'n' }, t.name, on ? h('span', { class: 'pill live' }, '사용 중') : null),
+            h('span', { class: 'd' }, t.note));
+        })),
+        h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '고른 스타일은 첫 화면, 학생 화면, 교수 화면, 관리자 화면에 모두 적용돼요. 기본 화면은 지워지지 않으니 언제든 다시 고를 수 있어요. 이미 열려 있는 화면은 새로 고치면 바뀌어요.')),
+    ];
+  }
+
+  async function loadUi() {
+    try {
+      A.ui = await adminApi('/api/admin/theme');
+      render();
+    } catch (err) {
+      if (A.token) toast(err.message, 'error');
+    }
+  }
+
   // ───────────────────────── 화면 틀 ─────────────────────────
 
-  const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['logs', '동작 기록']];
+  const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['ui', '화면(UI)'], ['logs', '동작 기록']];
 
   function questionsSection() {
     const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '강의 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },
@@ -499,6 +548,7 @@
     render();
     if (id === 'accounts') loadAccounts();
     else if (id === 'usage') loadUsage();
+    else if (id === 'ui') loadUi();
     else if (id === 'logs') loadLogs();
   }
 
@@ -513,6 +563,7 @@
       }, label))),
       A.tab === 'accounts' ? accountsSection()
         : A.tab === 'usage' ? usageSection()
+          : A.tab === 'ui' ? uiSection()
           : A.tab === 'logs' ? [h('h2', { style: 'margin-bottom:8px' }, '동작 기록'), logSection()]
             : questionsSection());
   }
@@ -555,6 +606,7 @@
       render();
       if (A.tab === 'accounts') loadAccounts();
       else if (A.tab === 'usage') loadUsage();
+      else if (A.tab === 'ui') loadUi();
       else if (A.tab === 'logs') loadLogs();
       await loadQuestions();
     } catch (err) {
