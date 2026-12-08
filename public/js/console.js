@@ -505,19 +505,28 @@
         h('button', { class: 'btn', onclick: () => { P.tab = 'report'; render(); close(); } }, icon('chart', 16), '리포트 전체 보기'),
         h('button', { class: 'btn primary', onclick: close }, icon('x', 16), '닫기')),
       ranked.length
-        ? h('div', { class: 'rv-body' + (rest.length ? '' : ' solo') },
-            h('div', { class: 'rv-top n' + top.length }, top.map((c, i) => h('article', { class: 'rv-card' },
-              h('div', { class: 'rv-card-head' },
-                h('span', { class: 'rv-rank' }, String(i + 1)),
-                h('span', { class: 'rv-count' }, icon('users', 15), c.count + '명이 궁금해함'),
-                h('span', { class: 'spacer' }),
-                h('span', { class: 'page-tag' }, 'p.' + c.slideNo),
-                state(c)),
-              h('h3', { class: 'rv-q' }, c.question),
-              answerOf(c)))),
-            rest.length
-              ? h('aside', { class: 'rv-rest' }, h('div', { class: 'rv-rest-title' }, '그 밖의 질문 ' + rest.length + '가지', h('span', { class: 'tiny muted' }, ' · 누르면 답변이 보여요')), restList)
-              : null)
+        ? h('div', { class: 'rv-body' },
+            // 카드 자리는 늘 4칸. 질문이 모자라면 빈칸으로 채워 배치를 그대로 둔다.
+            h('div', { class: 'rv-top' }, Array.from({ length: TOP }, (_, i) => {
+              const c = top[i];
+              if (!c) {
+                return h('div', { class: 'rv-card blank', 'aria-hidden': 'true' },
+                  h('span', { class: 'rv-rank' }, String(i + 1)),
+                  h('span', { class: 'small' }, '질문이 더 나오면 여기에 보여요'));
+              }
+              return h('article', { class: 'rv-card' },
+                h('div', { class: 'rv-card-head' },
+                  h('span', { class: 'rv-rank' }, String(i + 1)),
+                  h('span', { class: 'rv-count' }, icon('users', 15), c.count + '명이 궁금해함'),
+                  h('span', { class: 'spacer' }),
+                  h('span', { class: 'page-tag' }, 'p.' + c.slideNo),
+                  state(c)),
+                h('h3', { class: 'rv-q' }, c.question),
+                answerOf(c));
+            })),
+            h('aside', { class: 'rv-rest' },
+              h('div', { class: 'rv-rest-title' }, rest.length ? '그 밖의 질문 ' + rest.length + '가지' : '그 밖의 질문', rest.length ? h('span', { class: 'tiny muted' }, ' · 누르면 답변이 보여요') : null),
+              rest.length ? restList : h('div', { class: 'rv-rest-empty' }, '그 밖의 질문은 없었어요.')))
         : h('div', { class: 'rv-empty' }, '이번 수업에는 질문이 없었어요.'),
     ]);
     drawRest();

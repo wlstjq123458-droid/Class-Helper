@@ -401,9 +401,11 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .rv-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 14px 22px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .rv-head h2 { font-size: 20px; }
 .rv-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 26vw); gap: 16px; padding: 16px 22px 20px; }
-.rv-body.solo { grid-template-columns: 1fr; }
-.rv-top { min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 14px; }
-.rv-top.n1 { grid-template-columns: 1fr; }
+/* 질문이 4개보다 적어도 카드 자리는 늘 2×2 로 두고, 오른쪽 목록도 늘 보인다 (화면 배치가 질문 수에 따라 바뀌지 않게) */
+.rv-top { min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.rv-card.blank { align-items: center; justify-content: center; gap: 6px; background: none; border-style: dashed; color: var(--text-2); text-align: center; }
+.rv-card.blank .rv-rank { background: var(--surface-2); color: var(--text-2); }
+.rv-rest-empty { flex: 1; display: grid; place-items: center; padding: 20px 16px; color: var(--text-2); font-size: 14px; text-align: center; }
 .rv-card { min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .rv-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rv-rank { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 800; font-size: 17px; }
@@ -427,7 +429,8 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 @media (max-width: 900px) {
   .rv-back { overflow: auto; }
   .rv-body { display: flex; flex-direction: column; flex: none; }
-  .rv-top { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .rv-top { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: auto; }
+  .rv-card.blank { display: none; }
   .rv-answer { flex: none; overflow: visible; }
   .rv-list { overflow: visible; }
 }
