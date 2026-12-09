@@ -6,6 +6,14 @@
   const { h, icon } = CH;
 
   const COLORS = [['빨강', '#e5484d'], ['파랑', '#2563eb'], ['검정', '#111827'], ['노랑', '#f5b301']];
+  // "다른 색 고르기"를 누르면 펼쳐지는 색 (8칸 × 2줄)
+  const PALETTE = [
+    ['빨강', '#e5484d'], ['주황', '#f97316'], ['노랑', '#f5b301'], ['연두', '#84cc16'], ['초록', '#16a34a'], ['청록', '#0d9488'], ['하늘', '#0ea5e9'], ['파랑', '#2563eb'],
+    ['남색', '#1e3a8a'], ['보라', '#7c3aed'], ['자주', '#c026d3'], ['분홍', '#ec4899'], ['갈색', '#92400e'], ['회색', '#6b7280'], ['검정', '#111827'], ['흰색', '#ffffff'],
+  ];
+  const RECENT_KEY = 'ch-sketch-colors'; // 직접 골라서 쓴 색 (이 브라우저에만 남는다)
+  const MAX_RECENT = 6;
+  const HEX = /^#[0-9a-f]{6}$/;
   const SIZES = [['가늘게', 0.0022, 5], ['보통', 0.004, 9], ['굵게', 0.0075, 14]]; // 이름, 슬라이드 너비에 대한 굵기, 버튼 점 크기
   const TOOLS = [['pen', '펜'], ['hl', '형광펜'], ['eraser', '지우개']];
   const HL_WIDTH = 5; // 형광펜은 펜보다 이만큼 굵다
@@ -23,12 +31,21 @@
     const S = {
       on: false, tool: 'pen', color: COLORS[0][1], size: 1,
       slide: 0, pages: load(), cur: null, pointer: null, erased: false, undo: [], raf: 0, saveOff: false,
+      pal: false, recent: loadRecent(),
     };
 
     const canvas = h('canvas', { class: 'sk-canvas', 'aria-hidden': 'true' });
     const ctx = canvas.getContext('2d');
     const bar = h('div', { class: 'sk-bar', role: 'toolbar', 'aria-label': '필기 도구', hidden: true });
     const fab = h('button', { class: 'sk-fab', type: 'button', title: '슬라이드에 필기하기 (D 키)', 'aria-label': '필기 켜기', onclick: () => setOn(true) }, icon('edit', 18));
+    // 색을 직접 고르는 칸. 고르는 동안에는 도구 막대를 다시 그리지 않는다 (다시 그리면 색 고르는 창이 닫힌다).
+    const rgb = h('input', { type: 'color', 'aria-label': '색 직접 고르기' });
+    rgb.addEventListener('input', () => {
+      if (!HEX.test(rgb.value)) return;
+      S.color = rgb.value;
+      bar.querySelectorAll('.sk-live').forEach((el) => { el.style.background = S.color; });
+    });
+    rgb.addEventListener('change', () => { S.pal = false; renderBar(); });
     stage.append(canvas, bar, fab);
 
     // ── 저장 ──
@@ -54,6 +71,22 @@
       } catch (e) {
         S.saveOff = true; // 저장 공간이 없거나 막혀 있으면 화면에만 그린다
       }
+    }
+
+    function loadRecent() {
+      try {
+        const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+        return Array.isArray(list) ? list.filter((c) => typeof c === 'string' && HEX.test(c)).slice(0, MAX_RECENT) : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    /** 직접 고른 색으로 실제로 그렸을 때, 다음에 바로 고를 수 있게 적어 둔다 */
+    function remember(color) {
+      if (!HEX.test(color) || PALETTE.some(([, c]) => c === color) || S.recent[0] === color) return;
+      S.recent = [color, ...S.recent.filter((c) => c !== color)].slice(0, MAX_RECENT);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(S.recent)); } catch (e) { /* 저장하지 못해도 이번에는 쓸 수 있다 */ }
     }
 
     const strokes = () => S.pages[S.slide] || (S.pages[S.slide] = []);
@@ -188,10 +221,15 @@
       S.pointer = e.pointerId;
       try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 잡지 못해도 그릴 수 있다 */ }
       pushUndo();
+      if (S.pal) {
+        S.pal = false;
+        renderBar();
+      }
       if (S.tool === 'eraser') {
         S.erased = false;
         eraseAt(point(e));
       } else {
+        remember(S.color);
         S.cur = { t: S.tool, c: S.color, w: SIZES[S.size][1], p: point(e) };
         drawSoon();
       }
@@ -233,16 +271,40 @@
 
     // ── 도구 막대 ──
 
+    const btn = (label, attrs, ...kids) => h('button', Object.assign({ type: 'button', title: label, 'aria-label': label }, attrs), ...kids);
+
+    /** 색 칸 하나. 누르면 그 색으로 바꾸고 펼친 색 목록을 닫는다. */
+    function swatch(label, color, disabled) {
+      return btn(label, {
+        class: 'sk-color', disabled: Boolean(disabled), 'aria-pressed': String(!disabled && S.color === color),
+        onclick: () => { S.color = color; S.pal = false; renderBar(); },
+      }, h('i', { style: 'background:' + color }));
+    }
+
+    /** 펼친 색 목록: 색 16가지, 직접 고르기, 직접 골라 썼던 색 */
+    function palette() {
+      const custom = !PALETTE.some(([, c]) => c === S.color);
+      rgb.value = S.color;
+      return h('div', { class: 'sk-pal', role: 'group', 'aria-label': '색 고르기' },
+        h('div', { class: 'sk-grid' }, PALETTE.map(([label, color]) => swatch(label, color))),
+        h('div', { class: 'sk-pal-row' },
+          h('label', { class: 'sk-rgb', title: '원하는 색을 직접 골라요' }, h('i', { class: 'sk-live', style: custom ? 'background:' + S.color : '' }), '직접 고르기', rgb),
+          S.recent.length ? h('span', { class: 'sk-sep' }) : null,
+          S.recent.map((color) => swatch('직접 고른 색 ' + color, color))));
+    }
+
     function renderBar() {
       const erasing = S.tool === 'eraser';
-      const btn = (label, attrs, ...kids) => h('button', Object.assign({ type: 'button', title: label, 'aria-label': label }, attrs), ...kids);
-      bar.replaceChildren(
+      if (erasing) S.pal = false;
+      const quick = COLORS.some(([, c]) => c === S.color);
+      bar.replaceChildren(...[
         ...TOOLS.map(([tool, label]) => btn(label, { 'aria-pressed': String(S.tool === tool), onclick: () => { S.tool = tool; renderBar(); } }, label)),
         h('span', { class: 'sk-sep' }),
-        ...COLORS.map(([label, color]) => btn(label, {
-          class: 'sk-color', disabled: erasing, 'aria-pressed': String(!erasing && S.color === color),
-          onclick: () => { S.color = color; renderBar(); },
-        }, h('i', { style: 'background:' + color }))),
+        ...COLORS.map(([label, color]) => swatch(label, color, erasing)),
+        btn('다른 색 고르기', {
+          class: 'sk-color sk-more', disabled: erasing, 'aria-expanded': String(S.pal), 'aria-pressed': String(!erasing && !quick),
+          onclick: () => { S.pal = !S.pal; renderBar(); },
+        }, h('i', { class: 'sk-live', style: quick ? '' : 'background:' + S.color })),
         h('span', { class: 'sk-sep' }),
         ...SIZES.map(([label, , dot], i) => btn(label, {
           class: 'sk-size', disabled: erasing, 'aria-pressed': String(!erasing && S.size === i),
@@ -251,7 +313,9 @@
         h('span', { class: 'sk-sep' }),
         btn('되돌리기 (Ctrl+Z)', { disabled: !S.undo.length, onclick: undo }, '되돌리기'),
         btn('이 쪽의 필기를 모두 지워요', { disabled: !strokes().length, onclick: clearPage }, '이 쪽 지우기'),
-        btn('필기 끝내기 (D 키)', { onclick: () => setOn(false) }, icon('x', 16)));
+        btn('필기 끝내기 (D 키)', { onclick: () => setOn(false) }, icon('x', 16)),
+        S.pal ? palette() : null,
+      ].filter(Boolean));
     }
 
     function undo() {
@@ -273,6 +337,7 @@
 
     function setOn(on) {
       S.on = Boolean(on);
+      S.pal = false;
       canvas.classList.toggle('on', S.on);
       bar.hidden = !S.on;
       fab.hidden = S.on;
