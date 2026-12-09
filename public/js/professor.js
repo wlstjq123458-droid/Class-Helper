@@ -10,6 +10,10 @@
   const P = {
     courses: [],
     adding: null, // "자료 추가" 창을 열어 둔 강의의 코드
+    sel: (() => { try { return sessionStorage.getItem('ch-prof-course'); } catch (e) { return null; } })(), // 지금 보고 있는 강의(분반)의 코드
+    last: {}, // 과목마다 마지막으로 본 분반
+    query: '', // 과목 찾기에 적은 글
+    secAdd: false, // 분반 추가 칸을 열어 두었는지
     mode: 'pdf',
     busy: false,
     eclass: { enabled: false, host: '' },
@@ -72,42 +76,229 @@
       h('span', null, '자료 ' + course.files.length + '개 중 ' + c.doneCount + '개 완료 · ' + c.nextText));
   }
 
-  /** 강의가 둘 이상이면 맨 위에 분반별 진도를 한 줄씩 나란히 보여 준다 */
-  function progressOverview() {
-    const rows = P.courses.filter((c) => c.files.length);
-    if (rows.length < 2) return null;
-    return h('div', { class: 'card prog-over' },
-      h('div', { class: 'prog-over-head' }, h('b', null, '분반별 진도'), h('span', { class: 'small muted' }, '수업을 종료할 때마다 어디까지 나갔는지 기록돼요.')),
-      rows.map((course) => {
-        const c = courseProgress(course);
-        return h('a', { class: 'prog-over-row', href: '#course-' + course.code },
-          h('span', { class: 'n' }, courseLine(course)),
-          progressBar(c.reached, c.total, c.live),
-          h('span', { class: 'p' }, c.pct + '%'),
-          h('span', { class: 'x' }, c.nextText + (c.last && !c.live ? ' · 마지막 수업 ' + dayText(c.last) : '')));
-      }));
+  // ───────────────────────── 과목과 분반 ─────────────────────────
+  // 서버의 강의 하나는 "과목 + 분반"이다. 화면에서는 과목명이 같은 강의를 한 과목으로 묶고, 그 안에서 분반을 고른다.
+
+  const SEC_COLORS = ['#6d5ae6', '#0f9d76', '#d9622b', '#2f7dd1', '#c2417c', '#8a6d1a']; // 분반마다 하나씩, 만든 순서대로
+  const tight = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const colorOf = (course) => SEC_COLORS[Math.max(P.courses.indexOf(course), 0) % SEC_COLORS.length];
+  const secStyle = (course) => '--sec:' + colorOf(course);
+  const sectionLabel = (course) => course.section || '분반 없음';
+
+  function subjects() {
+    const map = new Map();
+    for (const course of P.courses) {
+      const key = tight(course.courseName);
+      if (!map.has(key)) map.set(key, { key, name: course.courseName, courses: [] });
+      map.get(key).courses.push(course);
+    }
+    return [...map.values()];
   }
 
-  // ───────────────────────── 강의 목록 ─────────────────────────
+  /** 검색어에 맞는 과목만. 과목명이나 분반 이름에 들어 있으면 맞는 것으로 본다. */
+  function visibleSubjects() {
+    const q = tight(P.query);
+    return subjects().filter((s) => !q || tight(s.name + ' ' + s.courses.map((c) => c.section).join(' ')).includes(q));
+  }
 
-  function fileRow(lec) {
+  /** 지금 보고 있는 과목과 분반. 고른 분반이 목록에 없으면 첫 과목으로 옮긴다. */
+  function current(list) {
+    let subj = list.find((s) => s.courses.some((c) => c.code === P.sel));
+    if (!subj && list.length) {
+      subj = list[0];
+      P.sel = (subj.courses.find((c) => c.code === P.last[subj.key]) || subj.courses[0]).code;
+    }
+    return subj ? { subj, course: subj.courses.find((c) => c.code === P.sel) } : null;
+  }
+
+  function select(code) {
+    if (P.sel !== code) {
+      P.secAdd = false;
+      if (!P.busy) { // 올리는 중이면 자료 추가 창을 그 분반에 그대로 둔다
+        P.adding = null;
+        panel.clearResult();
+      }
+    }
+    P.sel = code;
+    const subj = subjects().find((s) => s.courses.some((c) => c.code === code));
+    if (subj) P.last[subj.key] = code;
+    try { sessionStorage.setItem(SEL_KEY, code); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
+    renderSide();
+    renderMain();
+  }
+
+  // ── 맨 위: 이어서 수업하기 ──
+
+  /** 이 분반에서 다음에 열 자료와 한 줄 설명 */
+  function resumeOf(course) {
+    const files = course.files;
+    const live = files.find((f) => f.status === 'live');
+    const next = files.find((f) => !prog(f).done);
+    const target = live || next || files[files.length - 1];
+    let text;
+    if (live) text = '지금 p.' + live.currentSlide + ' / ' + live.slideCount;
+    else if (!next) text = '올린 자료를 모두 끝냈어요';
+    else {
+      const reached = prog(next).reached;
+      text = reached ? 'p.' + (reached + 1) + '부터 · ' + (next.slideCount - reached) + '쪽 남음' : '처음부터 · ' + next.slideCount + '쪽';
+    }
+    return { target, live: Boolean(live), text };
+  }
+
+  function renderResume() {
+    const rows = P.courses.filter((c) => c.files.length).map((course) => ({ course, r: resumeOf(course) }));
+    rows.sort((a, b) => Number(b.r.live) - Number(a.r.live));
+    resumeEl.hidden = !rows.length;
+    clear(resumeEl,
+      h('div', { class: 'resume-head' }, h('b', null, '이어서 수업하기'), h('span', { class: 'small muted' }, '누르면 그 분반의 수업 화면이 열려요.')),
+      h('div', { class: 'resume-row' }, rows.map(({ course, r }) => h('a', { class: 'resume-card', href: '/p/' + r.target.code, style: secStyle(course) },
+        h('div', { class: 'top' }, h('span', { class: 'sec-badge' }, courseLine(course)), r.live ? h('span', { class: 'pill live' }, '수업 중') : null),
+        h('div', { class: 't' }, lectureLine(r.target)),
+        h('div', { class: 's' }, r.text)))));
+  }
+
+  // ── 왼쪽: 과목 찾기와 과목 목록 ──
+
+  function renderSide() {
+    const list = visibleSubjects();
+    const now = current(list);
+    clear(subjListEl, list.length ? list.map((subj) => {
+      const on = Boolean(now && now.subj.key === subj.key);
+      return h('div', { class: 'pv-subj' + (on ? ' on' : '') },
+        h('button', {
+          class: 'name', type: 'button', 'aria-current': on ? 'true' : 'false',
+          onclick: () => select((subj.courses.find((c) => c.code === P.last[subj.key]) || subj.courses[0]).code),
+        }, h('b', null, subj.name), h('span', null, '분반 ' + subj.courses.length + '개')),
+        subj.courses.map((course) => {
+          const c = courseProgress(course);
+          return h('button', {
+            class: 'sec' + (on && now.course === course ? ' on' : ''), type: 'button', style: secStyle(course),
+            title: courseLine(course) + ' · ' + (course.files.length ? c.nextText : '강의자료 없음'), onclick: () => select(course.code),
+          }, h('span', { class: 'n' }, sectionLabel(course)), progressBar(c.reached, c.total, c.live), h('span', { class: 'p' }, c.pct + '%'));
+        }));
+    }) : h('p', { class: 'small muted', style: 'padding:8px' }, '"' + P.query.trim() + '"에 맞는 과목이 없어요.'));
+  }
+
+  // ── 오른쪽: 고른 과목의 분반과 자료 ──
+
+  const fileKey = (lec) => (lec.week || '') + '|' + tight(lec.title);
+
+  /** 같은 과목의 다른 분반은 이 자료를 어디까지 나갔는지 (자료 이름이 같은 것끼리 짝짓는다) */
+  function otherSections(lec, subj, course) {
+    const key = fileKey(lec);
+    const parts = subj.courses.filter((c) => c !== course).map((c) => {
+      const f = c.files.find((x) => fileKey(x) === key);
+      if (!f) return null;
+      const p = prog(f);
+      const text = f.status === 'live' ? '수업 중 p.' + f.currentSlide : p.done ? '끝까지' : p.reached ? 'p.' + p.reached + '까지' : '수업 전';
+      return h('span', { class: 'oth', style: secStyle(c) }, h('i'), sectionLabel(c) + ' ' + text);
+    }).filter(Boolean);
+    return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반'), parts) : null;
+  }
+
+  function fileRow(lec, subj, course) {
     const sample = lec.source === 'sample';
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         h('div', { class: 't' }, lectureLine(lec), ' ', statusPill(lec.status)),
         h('div', { class: 's' }, '슬라이드 ' + lec.slideCount + '쪽 · 입장 ' + lec.joined + '명 · 질문 ' + lec.questions + '건' + (sample ? ' · 샘플' : '')),
-        fileProgress(lec)),
+        fileProgress(lec),
+        otherSections(lec, subj, course)),
       h('a', { class: 'btn primary sm', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
       sample ? null : h('a', { class: 'btn sm', href: '/p/' + lec.code + '/edit' }, icon('edit', 16), '자료 수정'),
       sample ? null : h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
   }
 
-  function courseCard(course) {
+  /** 분반 고르기: 분반이 많으면 옆으로 넘겨 보고, 오른쪽 끝의 버튼으로 분반을 추가한다 */
+  function sectionPicker(subj, course) {
+    const strip = h('div', { class: 'sec-scroll', role: 'group', 'aria-label': subj.name + ' 분반 고르기' },
+      subj.courses.map((c) => h('button', {
+        class: 'sec-chip' + (c === course ? ' on' : ''), type: 'button', style: secStyle(c), 'aria-pressed': String(c === course),
+        onclick: () => select(c.code),
+      }, h('i'), sectionLabel(c), c.files.some((f) => f.status === 'live') ? h('span', { class: 'live-dot', title: '수업 중' }) : null)));
+    // 마우스 휠을 굴리면 옆으로 넘어가게 한다 (넘칠 때만)
+    strip.addEventListener('wheel', (e) => {
+      if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    }, { passive: false });
+    setTimeout(() => {
+      const on = strip.querySelector('.on');
+      if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - strip.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+    }, 0);
+    return h('div', { class: 'sec-pick' },
+      h('span', { class: 'lbl' }, '분반'),
+      strip,
+      h('button', {
+        class: 'btn sm' + (P.secAdd ? ' on' : ''), type: 'button', 'aria-expanded': String(P.secAdd),
+        onclick: () => { P.secAdd = !P.secAdd; renderMain(); if (P.secAdd) secInput.focus(); },
+      }, '+ 분반 추가'));
+  }
+
+  // 분반 이름을 직접 적어 추가하는 칸. 화면을 다시 그려도 적던 글이 남도록 한 번만 만든다.
+  const secInput = h('input', { class: 'input', name: 'section', maxlength: '20', placeholder: 'ex) 101', autocomplete: 'off', 'aria-label': '새 분반 이름' });
+  const secSubmit = h('button', { class: 'btn primary sm', type: 'submit' }, '추가');
+  const secHint = h('span', { class: 'small muted' });
+  const secForm = h('form', { class: 'sec-add' },
+    secInput, secSubmit,
+    h('button', { class: 'btn sm', type: 'button', onclick: () => { P.secAdd = false; secInput.value = ''; renderMain(); } }, '취소'),
+    secHint);
+  secForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const now = current(visibleSubjects());
+    if (!now) return;
+    const section = secInput.value.replace(/\s+/g, ' ').trim();
+    if (!section) {
+      toast('분반 이름을 적어 주세요.', 'error');
+      secInput.focus();
+      return;
+    }
+    if (now.subj.courses.some((c) => tight(c.section) === tight(section))) {
+      toast('"' + now.subj.name + '"에 같은 이름의 분반이 이미 있어요.', 'error');
+      secInput.select();
+      return;
+    }
+    secSubmit.disabled = true;
+    try {
+      const { course } = await api('/api/courses', { method: 'POST', body: { courseName: now.subj.name, section } });
+      secInput.value = '';
+      toast(courseLine(course) + ' 분반을 추가했어요. 이제 강의자료를 올려 주세요.');
+      openNewCourse(course.code);
+      await loadList();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      secSubmit.disabled = false;
+    }
+  });
+
+  /** 방금 만든 강의(분반)를 고르고, 바로 자료를 올릴 수 있게 자료 추가 창을 열어 둔다 */
+  function openNewCourse(code) {
+    P.sel = code;
+    P.secAdd = false;
+    try { sessionStorage.setItem(SEL_KEY, code); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
+    if (!P.busy) {
+      P.adding = code;
+      panel.clearResult();
+    }
+  }
+
+  function renderMain() {
+    const now = current(visibleSubjects());
+    if (!now) {
+      clear(mainEl, h('p', { class: 'muted' }, '왼쪽에서 과목을 찾지 못했어요. 검색어를 지우거나 아래에서 과목을 추가해 주세요.'));
+      return;
+    }
+    const { subj, course } = now;
     const open = P.adding === course.code;
-    const card = h('div', { class: 'card', id: 'course-' + course.code },
-      h('div', { class: 'lec' },
+    mainEl.style.setProperty('--sec', colorOf(course));
+    secHint.textContent = '"' + subj.name + '"에 분반을 하나 더 만들어요.';
+    clear(mainEl,
+      h('div', { class: 'pv-head' }, h('h2', null, subj.name), sectionPicker(subj, course)),
+      P.secAdd ? secForm : null,
+      h('div', { class: 'lec', style: 'margin-top:12px' },
         h('div', { class: 'info' },
-          h('div', { class: 't' }, courseLine(course), course.sample ? h('span', { class: 'pill', style: 'margin-left:6px' }, '샘플') : null),
+          h('div', { class: 't' }, h('span', { class: 'sec-badge' }, courseLine(course)), course.sample ? h('span', { class: 'pill', style: 'margin-left:6px' }, '샘플') : null),
           h('div', { class: 's' }, '강의자료 ' + course.files.length + '개 · 입장 코드 ', h('b', { class: 'mono' }, course.code))),
         h('button', {
           class: 'btn sm', disabled: !course.files.length, title: course.files.length ? '' : '강의자료를 먼저 올려 주세요',
@@ -117,16 +308,42 @@
         course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': courseLine(course) + ' 강의 삭제', onclick: () => removeCourse(course) }, icon('trash', 16))),
       courseProgressLine(course),
       course.files.length
-        ? h('div', { class: 'file-rows' }, course.files.map(fileRow))
-        : h('p', { class: 'small muted', style: 'margin-top:10px' }, '아직 강의자료가 없어요. "자료 추가"를 눌러 PDF를 올려 주세요. 여러 개를 한꺼번에 올릴 수 있어요.'));
-    if (open) card.append(panel.el);
-    return card;
+        ? h('div', { class: 'file-rows' }, course.files.map((lec) => fileRow(lec, subj, course)))
+        : h('p', { class: 'small muted', style: 'margin-top:10px' }, '아직 강의자료가 없어요. "자료 추가"를 눌러 PDF를 올려 주세요. 여러 개를 한꺼번에 올릴 수 있어요.'),
+      open ? panel.el : null);
   }
 
+  // ── 화면 틀: 한 번만 만들고 안쪽만 다시 그린다 (검색 칸에 적던 글과 커서가 남는다) ──
+
+  const SEL_KEY = 'ch-prof-course';
+  const resumeEl = h('div', { class: 'card resume', hidden: true });
+  const searchInput = h('input', { class: 'input', type: 'search', placeholder: '과목 찾기', autocomplete: 'off', 'aria-label': '과목 찾기' });
+  const subjListEl = h('div', { class: 'pv-subjects' });
+  const mainEl = h('div', { class: 'card pv-main' });
+  const viewEl = h('div', { class: 'pv' },
+    h('aside', { class: 'card pv-side', 'aria-label': '과목 목록' },
+      searchInput,
+      subjListEl,
+      h('button', {
+        class: 'btn sm block', type: 'button',
+        onclick: () => { newCourseForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); newCourseForm.querySelector('input').focus({ preventScroll: true }); },
+      }, '+ 과목 추가')),
+    mainEl);
+  searchInput.addEventListener('input', () => {
+    P.query = searchInput.value;
+    renderSide();
+    renderMain();
+  });
+
   function renderList() {
-    clear(listEl, P.courses.length
-      ? [progressOverview(), ...P.courses.map(courseCard)]
-      : h('p', { class: 'muted' }, '아직 강의가 없어요. 아래에서 강의를 추가해 주세요.'));
+    if (!P.courses.length) {
+      clear(listEl, h('p', { class: 'muted' }, '아직 강의가 없어요. 아래에서 과목을 추가해 주세요.'));
+      return;
+    }
+    if (viewEl.parentNode !== listEl) clear(listEl, resumeEl, viewEl);
+    renderResume();
+    renderSide();
+    renderMain();
   }
 
   async function loadList() {
@@ -172,14 +389,14 @@
     try {
       const { course } = await api('/api/courses', { method: 'POST', body: { courseName: data.get('courseName'), section: data.get('section') } });
       newCourseForm.reset();
-      toast('강의를 추가했어요. 이제 강의자료를 올려 주세요.');
-      if (!P.busy) {
-        P.adding = course.code; // 바로 자료를 올릴 수 있게 열어 둔다
-        panel.clearResult();
+      toast('과목을 추가했어요. 이제 강의자료를 올려 주세요.');
+      if (P.query) { // 검색어 때문에 새 과목이 가려지지 않게
+        P.query = '';
+        searchInput.value = '';
       }
+      openNewCourse(course.code);
       await loadList();
-      const card = document.getElementById('course-' + course.code);
-      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      mainEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -191,7 +408,7 @@
     if (P.busy) return toast('강의자료를 올리는 중이에요. 끝난 뒤에 눌러 주세요.', 'error');
     P.adding = P.adding === code ? null : code;
     panel.clearResult();
-    renderList();
+    renderMain();
     if (P.adding) panel.onOpen();
     return null;
   }

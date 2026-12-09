@@ -307,7 +307,7 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 .insight:last-child { border-bottom: 0; }
 .insight .icon { color: var(--primary); margin-top: 3px; }
 
-.lec-list { display: grid; gap: 10px; }
+.lec-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .lec { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .lec .info { flex: 1; min-width: 200px; }
 .lec .info .t { font-weight: 700; }
@@ -463,17 +463,58 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .course-prog { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--primary-weak); font-size: 13px; color: var(--text-2); }
 .course-prog b { color: var(--primary-dark); min-width: 68px; }
 .course-prog .prog { width: 160px; background: #fff; }
-.prog-over { display: grid; gap: 2px; }
-.prog-over-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
-.prog-over-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) 140px 44px minmax(0, 2.4fr); align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 13px; }
-.prog-over-row:hover { background: var(--primary-weak); }
-.prog-over-row .n { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prog-over-row .prog { width: 100%; }
-.prog-over-row .p { font-weight: 700; color: var(--primary-dark); text-align: right; }
-.prog-over-row .x { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 720px) {
-  .prog-over-row { grid-template-columns: minmax(0, 1fr) 90px 40px; }
-  .prog-over-row .x { grid-column: 1 / -1; white-space: normal; }
+
+/* 교수 화면 ①: 이어서 수업하기 · 왼쪽 과목 목록 · 오른쪽 분반과 자료. 분반마다 색(--sec)이 하나씩 있다. */
+.sec-badge { display: inline-block; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--sec, var(--primary)) 13%, #fff); color: color-mix(in srgb, var(--sec, var(--primary)) 78%, #000); font-size: 13px; font-weight: 700; }
+.resume-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.resume-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.resume-card { flex: 1 0 220px; max-width: 340px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--sec, var(--primary)); border-radius: var(--radius-sm); background: var(--surface); color: inherit; }
+.resume-card:hover { background: var(--surface-2); text-decoration: none; border-color: var(--line-strong); border-left-color: var(--sec, var(--primary)); }
+.resume-card .top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.resume-card .t { margin-top: 6px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume-card .s { font-size: 13px; color: var(--text-2); }
+.pv { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 12px; align-items: start; min-width: 0; }
+.pv > .card + .card { margin-top: 0; }
+.pv-side { display: grid; gap: 10px; padding: 12px; position: sticky; top: 12px; }
+.pv-subjects { display: grid; gap: 4px; max-height: 60vh; overflow-y: auto; scrollbar-width: thin; }
+.pv-subj { padding: 4px; border-radius: var(--radius-sm); }
+.pv-subj.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
+.pv-subj button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+.pv-subj button:hover { background: rgba(30, 40, 80, 0.06); }
+.pv-subj button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.pv-subj .name { justify-content: space-between; padding: 5px 8px; }
+.pv-subj .name b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-subj .name span { flex: none; font-size: 12px; color: var(--text-3); }
+.pv-subj .sec { padding: 4px 8px; font-size: 13px; color: var(--text-2); }
+.pv-subj .sec .n { flex: none; width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-subj .sec .prog { flex: 1; width: auto; min-width: 0; }
+.pv-subj .sec .p { flex: none; width: 34px; text-align: right; font-size: 12px; }
+.pv-subj .sec.on { background: color-mix(in srgb, var(--sec) 12%, #fff); color: var(--text); font-weight: 700; }
+.pv .prog:not(.live) i { background: var(--sec, var(--primary)); }
+.pv-main { min-width: 0; }
+.pv-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.pv-head h2 { flex: none; max-width: 100%; font-size: 19px; }
+.sec-pick { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 240px; }
+.sec-pick .lbl { flex: none; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.sec-scroll { flex: 1; display: flex; gap: 6px; min-width: 0; overflow-x: auto; padding: 3px 2px 5px; scrollbar-width: thin; }
+.sec-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); font-size: 14px; font-weight: 600; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.sec-chip i, .oth i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sec); }
+.sec-chip:hover { background: var(--surface-2); }
+.sec-chip:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.sec-chip.on { border-color: var(--sec); background: var(--sec); color: #fff; }
+.sec-chip.on i { background: #fff; }
+.sec-chip .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px #fff; }
+.sec-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.sec-add .input { width: 150px; min-height: 34px; }
+.sec-add .input::placeholder, #new-course .input::placeholder { color: var(--text-3); opacity: 0.75; }
+.pv-main .course-prog { background: color-mix(in srgb, var(--sec, var(--primary)) 9%, #fff); }
+.pv-main .course-prog b { color: color-mix(in srgb, var(--sec, var(--primary)) 78%, #000); }
+.oth-line { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--text-3); }
+.oth { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+@media (max-width: 820px) {
+  .pv { grid-template-columns: minmax(0, 1fr); }
+  .pv-side { position: static; }
+  .pv-subjects { max-height: 220px; }
 }
 
 /* ── 슬라이드 위 필기 (수업 화면) ── */
