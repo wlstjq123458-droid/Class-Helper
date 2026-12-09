@@ -1,10 +1,9 @@
 /* 교수 화면 ①: 강의(과목·분반) 목록, 강의 추가, 강의자료 여러 개 올리기 */
 (function () {
   'use strict';
-  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, openQrModal } = CH;
+  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, modal, openQrModal } = CH;
 
   const listEl = document.getElementById('list');
-  const newCourseForm = document.getElementById('new-course');
   const PDF_LIMIT = 40 * 1024 * 1024;
 
   const P = {
@@ -286,7 +285,7 @@
   function renderMain() {
     const now = current(visibleSubjects());
     if (!now) {
-      clear(mainEl, h('p', { class: 'muted' }, '왼쪽에서 과목을 찾지 못했어요. 검색어를 지우거나 아래에서 과목을 추가해 주세요.'));
+      clear(mainEl, h('p', { class: 'muted' }, '찾는 과목이 없어요. 검색어를 지우거나 왼쪽의 "+ 과목 추가"로 과목을 추가해 주세요.'));
       return;
     }
     const { subj, course } = now;
@@ -320,15 +319,12 @@
   const searchInput = h('input', { class: 'input', type: 'search', placeholder: '과목 찾기', autocomplete: 'off', 'aria-label': '과목 찾기' });
   const subjListEl = h('div', { class: 'pv-subjects' });
   const mainEl = h('div', { class: 'card pv-main' });
-  const viewEl = h('div', { class: 'pv' },
-    h('aside', { class: 'card pv-side', 'aria-label': '과목 목록' },
-      searchInput,
-      subjListEl,
-      h('button', {
-        class: 'btn sm block', type: 'button',
-        onclick: () => { newCourseForm.scrollIntoView({ behavior: 'smooth', block: 'center' }); newCourseForm.querySelector('input').focus({ preventScroll: true }); },
-      }, '+ 과목 추가')),
-    mainEl);
+  // 과목 찾기와 과목 목록은 화면 왼쪽 사이드바에 둔다 (좁은 화면에서는 맨 위로 올라간다)
+  document.getElementById('side').append(h('div', { class: 'inner' },
+    h('div', { class: 'side-title' }, '내 과목'),
+    searchInput,
+    subjListEl,
+    h('button', { class: 'btn sm block', type: 'button', onclick: () => openCourseModal() }, '+ 과목 추가')));
   searchInput.addEventListener('input', () => {
     P.query = searchInput.value;
     renderSide();
@@ -337,10 +333,13 @@
 
   function renderList() {
     if (!P.courses.length) {
-      clear(listEl, h('p', { class: 'muted' }, '아직 강의가 없어요. 아래에서 과목을 추가해 주세요.'));
+      clear(listEl, h('div', { class: 'card' },
+        h('p', { class: 'muted', style: 'margin-bottom:10px' }, '아직 과목이 없어요. 과목을 추가하고 강의자료를 올려 보세요.'),
+        h('button', { class: 'btn primary', type: 'button', onclick: () => openCourseModal() }, '+ 과목 추가')));
+      clear(subjListEl, h('p', { class: 'small muted', style: 'padding:8px' }, '아직 과목이 없어요.'));
       return;
     }
-    if (viewEl.parentNode !== listEl) clear(listEl, resumeEl, viewEl);
+    if (mainEl.parentNode !== listEl) clear(listEl, resumeEl, mainEl);
     renderResume();
     renderSide();
     renderMain();
@@ -381,28 +380,51 @@
     }
   }
 
-  newCourseForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const data = new FormData(newCourseForm);
-    const button = newCourseForm.querySelector('button[type=submit]');
-    button.disabled = true;
-    try {
-      const { course } = await api('/api/courses', { method: 'POST', body: { courseName: data.get('courseName'), section: data.get('section') } });
-      newCourseForm.reset();
-      toast('과목을 추가했어요. 이제 강의자료를 올려 주세요.');
-      if (P.query) { // 검색어 때문에 새 과목이 가려지지 않게
-        P.query = '';
-        searchInput.value = '';
-      }
-      openNewCourse(course.code);
-      await loadList();
-      mainEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      button.disabled = false;
-    }
-  });
+  /** "+ 과목 추가"를 누르면 뜨는 창: 과목명과 첫 분반을 적는다 */
+  function openCourseModal() {
+    modal('과목 추가', (box, close) => {
+      const nameInput = h('input', { class: 'input', name: 'courseName', maxlength: '40', placeholder: 'ex) 자료구조', autocomplete: 'off', required: true });
+      const sectionInput = h('input', { class: 'input', name: 'section', maxlength: '20', placeholder: 'ex) 101', autocomplete: 'off' });
+      const error = h('p', { class: 'notice-bar error', role: 'alert', hidden: true });
+      const submit = h('button', { class: 'btn primary', type: 'submit' }, '과목 추가');
+      const form = h('form', { class: 'course-form' },
+        h('p', { class: 'small muted' }, '새 과목과 첫 분반을 정합니다. 이미 있는 과목의 분반은 분반 고르기 옆의 "+ 분반 추가"로 늘려요.'),
+        h('label', { class: 'field' }, h('span', null, '과목명'), nameInput),
+        h('label', { class: 'field' }, h('span', null, '분반'), sectionInput),
+        error,
+        h('div', { class: 'row', style: 'justify-content:flex-end' },
+          h('button', { class: 'btn', type: 'button', onclick: close }, '취소'),
+          submit));
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        error.hidden = true;
+        if (!nameInput.value.trim()) {
+          error.textContent = '과목명을 적어 주세요.';
+          error.hidden = false;
+          nameInput.focus();
+          return;
+        }
+        submit.disabled = true;
+        try {
+          const { course } = await api('/api/courses', { method: 'POST', body: { courseName: nameInput.value, section: sectionInput.value } });
+          close();
+          toast(courseLine(course) + ' 과목을 추가했어요. 이제 강의자료를 올려 주세요.');
+          if (P.query) { // 검색어 때문에 새 과목이 가려지지 않게
+            P.query = '';
+            searchInput.value = '';
+          }
+          openNewCourse(course.code);
+          await loadList();
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+          submit.disabled = false;
+        }
+      });
+      box.append(form);
+      setTimeout(() => nameInput.focus(), 0);
+    });
+  }
 
   function toggleAdd(code) {
     if (P.busy) return toast('강의자료를 올리는 중이에요. 끝난 뒤에 눌러 주세요.', 'error');

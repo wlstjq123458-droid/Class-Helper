@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/theme.css" data-theme>
 </head>
-<body>
+<body class="prof-page">
   <header class="p-top">
     <a class="btn ghost sm" href="/" aria-label="첫 화면으로">←</a>
     <div class="names">
@@ -20,21 +20,14 @@
     <span id="account"></span>
   </header>
 
-  <div class="p-wrap" style="max-width:1120px">
+  <div class="prof-layout">
+  <aside class="prof-side" id="side" aria-label="과목 목록"></aside>
+  <div class="p-wrap" style="max-width:1120px;width:100%">
     <p class="notice-bar warn" id="open-warning" style="margin-bottom:14px" hidden>교수 계정이 없어서 이 컴퓨터에서는 로그인 없이 교수 화면이 열려요. 다른 기기에서는 열리지 않아요. 교수 계정을 설정하면 로그인해서 들어올 수 있어요.</p>
     <h2 style="margin-bottom:4px">내 강의</h2>
     <p class="muted small" style="margin-bottom:10px">과목을 고르고 분반을 고르면 그 분반의 자료와 진도가 나옵니다. QR 코드는 분반마다 하나이고, 질문은 자료마다 따로 보관됩니다.</p>
     <div id="list" class="lec-list"><p class="muted">불러오는 중…</p></div>
-
-    <div class="card" style="margin-top:22px">
-      <h2>과목 추가</h2>
-      <p class="muted small" style="margin:4px 0 12px">새 과목과 첫 분반을 정합니다. 이미 있는 과목의 분반은 위의 <b>+ 분반 추가</b>로 늘리고, 강의자료는 만든 뒤에 <b>자료 추가</b>로 올립니다.</p>
-      <form id="new-course" class="row wrap" style="align-items:flex-end">
-        <label class="field" style="flex:2;min-width:180px"><span>과목명</span><input class="input" name="courseName" maxlength="40" placeholder="자료구조" required></label>
-        <label class="field" style="flex:1;min-width:120px"><span>분반</span><input class="input" name="section" maxlength="20" placeholder="ex) 101"></label>
-        <button class="btn primary" type="submit">과목 추가</button>
-      </form>
-    </div>
+  </div>
   </div>
 
   <script src="/lib/qrcode.js"></script>
