@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     top: $('top'), tabs: $('tabs'), present: $('present'), report: $('report'), stage: $('stage'),
-    slideHost: $('slide-host'), overlays: $('overlays'), ctrl: $('ctrl'), tools: $('tools'),
+    slideHost: $('slide-host'), overlays: $('overlays'), ctrl: $('ctrl'),
     panelHead: $('panel-head'), panelBody: $('panel-body'),
   };
 
@@ -231,24 +231,6 @@
     else if (els.stage.requestFullscreen) els.stage.requestFullscreen().catch(() => toast('전체 화면을 열지 못했어요.', 'error'));
   }
 
-  function renderTools() {
-    const d = P.dash;
-    clear(els.tools,
-      h('h3', null, '시연 도구'),
-      h('p', null, '혼자 시연할 때 쓰는 도구예요. 가상 학생은 실제 학생과 같은 절차로 입장·질문하므로 묶기와 통계가 그대로 동작해요. 실제 학생 데이터는 쓰지 않아요.'),
-      h('div', { class: 'row wrap' },
-        h('button', {
-          class: 'btn',
-          disabled: d.session.status !== 'live' || d.simulating || d.joinedSimulated > 0 || P.busy.has('simulate'),
-          title: d.session.status !== 'live' ? '수업 중일 때만 쓸 수 있어요' : '',
-          onclick: () => act('simulate', () => api(base + '/simulate', { method: 'POST' }), '가상 학생들이 입장하고 있어요.'),
-        }, icon('users', 16), d.session.status === 'idle' ? '가상 학생 참여시키기 (수업 시작 후)' : d.session.status === 'ended' && !d.joinedSimulated ? '가상 학생 참여시키기 (수업 중에만)' : d.simulating ? '가상 학생들이 질문하는 중…' : d.joinedSimulated > 0 ? '가상 학생 ' + d.joinedSimulated + '명 참여함' : '가상 학생 참여시키기'),
-        h('button', {
-          class: 'btn danger',
-          onclick: () => { if (confirm('입장한 학생, 질문, 통계를 모두 지우고 수업 전 상태로 되돌릴까요?')) session('reset', null, '수업 전 상태로 되돌렸어요.'); },
-        }, icon('refresh', 16), '데모 초기화')));
-  }
-
   // ───────────────────────── 실시간 질문 ─────────────────────────
 
   function sortedClusters() {
@@ -318,7 +300,7 @@
       label: '전체',
       test: () => true,
       sort: null,
-      empty: ['아직 질문이 없어요', '학생들이 QR로 입장해서 질문하면 여기에 모여요. 아래 시연 도구로 가상 학생을 참여시킬 수도 있어요.'],
+      empty: ['아직 질문이 없어요', '학생들이 QR로 입장해서 질문하면 여기에 모여요.'],
     },
   };
 
@@ -580,7 +562,6 @@
     els.report.hidden = P.tab !== 'report';
     if (P.tab === 'present') {
       renderStage();
-      renderTools();
       renderPanel();
     } else {
       renderReport();

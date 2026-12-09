@@ -281,8 +281,6 @@ body.student { background: #e9ebf2; }
 .q-open { margin-top: 9px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 14px; cursor: default; }
 .q-open .lbl { font-size: 11px; font-weight: 700; color: var(--text-3); margin-bottom: 2px; }
 .q-open .variants { margin: 4px 0 0; padding-left: 18px; color: var(--text-2); font-size: 13px; }
-.tools { margin-top: 12px; padding: 14px; }
-.tools p { font-size: 13px; color: var(--text-2); margin: 4px 0 10px; }
 
 .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .metric { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }

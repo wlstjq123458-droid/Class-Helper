@@ -137,7 +137,7 @@
                 h('tr', null, h('th', null, '학번'), h('td', { class: 'mono' }, who.studentNo || '(없음)')),
                 h('tr', null, h('th', null, '이름'), h('td', null, who.name || '(없음)')),
                 h('tr', null, h('th', null, '닉네임'), h('td', null, who.nickname)))),
-            who.simulated ? h('p', { class: 'notice-bar info', style: 'margin-top:10px' }, '시연용 가상 학생이에요. 실제 학생 정보가 아니에요.') : null,
+            who.simulated ? h('p', { class: 'notice-bar info', style: 'margin-top:10px' }, '가상 학생이에요. 실제 학생 정보가 아니에요.') : null,
             h('p', { class: 'small muted', style: 'margin-top:10px' }, '이 확인은 열람 기록에 남았어요. 창을 닫으면 화면에서 사라져요.'),
             h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: close }, '닫기')));
           loadAudit();
@@ -364,7 +364,7 @@
       h('h2', { style: 'margin-bottom:8px' }, '게스트 로그인'),
       guestCard(),
       h('div', { style: 'height:22px' }),
-      h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '시연용 로그인 계정이에요. 학번과 이름은 실제 학생 정보가 아닌 가상 값으로 만들어 주세요. 비밀번호는 되돌릴 수 없는 형태로만 저장해서 여기서도 볼 수 없어요. 잊었다면 계정을 지우고 다시 만들어요.'),
+      h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '여럿이 함께 쓰는 로그인 계정이에요. 학번과 이름은 실제 학생 정보가 아닌 가상 값으로 만들어 주세요. 비밀번호는 되돌릴 수 없는 형태로만 저장해서 여기서도 볼 수 없어요. 잊었다면 계정을 지우고 다시 만들어요.'),
       h('h2', { style: 'margin-bottom:8px' }, '등록된 계정'),
       h('div', { class: 'card' },
         !list ? h('p', { class: 'muted small' }, '불러오는 중…')
@@ -478,7 +478,7 @@
             h('td', { class: 'num' }, num(l.joined)), h('td', { class: 'num' }, num(l.questions)), h('td', { class: 'num' }, num(l.clusters)), h('td', { class: 'num' }, num(l.aiCalls)),
             h('td', { class: 'num' }, num(l.tokens) + (l.estimated ? ' *' : '')),
             h('td', { class: 'num' }, l.questions ? num(l.tokens / l.questions) : '–')))))),
-        h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '* 모의 엔진의 추정 토큰이 섞인 값이에요. 강의자료별 누적은 그 자료에서 "데모 초기화"를 누르면 0으로 돌아가요. 질문당 토큰이 작을수록 비슷한 질문을 묶어 답을 재사용한 효과가 큰 거예요.')),
+        h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '* 모의 엔진의 추정 토큰이 섞인 값이에요. 질문당 토큰이 작을수록 비슷한 질문을 묶어 답을 재사용한 효과가 큰 거예요.')),
     ];
   }
 
@@ -591,7 +591,7 @@
   function render() {
     if (!TABS.some(([id]) => id === A.tab)) A.tab = 'questions';
     clear(topActions,
-      h('a', { class: 'btn sm', href: '/eclass', target: '_blank', rel: 'noopener' }, icon('screen', 15), '시연용 e-Class 열기'),
+      h('a', { class: 'btn sm', href: '/eclass', target: '_blank', rel: 'noopener' }, icon('screen', 15), '가상 e-Class 열기'),
       h('button', { class: 'btn sm', onclick: logout }, '로그아웃'));
     clear(root,
       h('div', { class: 'seg', role: 'tablist', 'aria-label': '관리자 메뉴', style: 'margin-bottom:16px' }, TABS.map(([id, label]) => h('button', {

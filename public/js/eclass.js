@@ -64,7 +64,7 @@
     const r = route();
     const item = (label, ic, opts) => h(opts && opts.onclick ? 'button' : 'div', {
       class: 'ec-g-item' + (opts && opts.on ? ' on' : '') + (opts && opts.onclick ? '' : ' idle'),
-      title: opts && opts.onclick ? null : '시연용 화면에서는 동작하지 않는 메뉴예요',
+      title: opts && opts.onclick ? null : '이 화면에서는 동작하지 않는 메뉴예요',
       onclick: opts && opts.onclick,
     }, icon(ic, 26), h('span', null, label));
     clear(globalEl,
@@ -268,7 +268,7 @@
     else if (r.tab === 'files') body = lec ? fileViewer(course, lec) : fileRows(course);
     else if (r.tab === 'weeks') body = weeks(course);
     else if (r.tab === 'helper') body = helperPage(course);
-    else body = h('p', { class: 'ec-nothing' }, '시연용 화면에서는 준비되지 않은 메뉴예요. 홈, 공지, 주차학습, 수업자료실, Class Helper를 눌러 보세요.');
+    else body = h('p', { class: 'ec-nothing' }, '이 화면에서는 준비되지 않은 메뉴예요. 홈, 공지, 주차학습, 수업자료실, Class Helper를 눌러 보세요.');
     const label = (COURSE_TABS.find((t) => t[0] === r.tab) || [])[1];
     return [
       h('header', { class: 'ec-crumb' },
