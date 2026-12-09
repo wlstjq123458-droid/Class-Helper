@@ -26,7 +26,7 @@ const store = require('./lib/store');
 const classroom = require('./lib/classroom');
 const ai = require('./lib/ai');
 const admin = require('./lib/admin');
-const { professor, student, MIN_PASSWORD } = require('./lib/auth');
+const { professor, student, guest: guestLogin, MIN_PASSWORD } = require('./lib/auth');
 const eclass = require('./lib/eclass');
 const logger = require('./lib/logger');
 const envcheck = require('./lib/envcheck');
@@ -161,9 +161,9 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   adminEnabled: admin.enabled(),
   theme: currentTheme().id,
   // open: 교수 계정이 없을 때 이 요청이 로그인 없이 교수 화면을 쓸 수 있는지 (서버를 켠 PC 에서만 그렇다)
-  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req) },
+  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req), guestEnabled: professor.guestEnabled(), guest: professor.isGuest(req) },
   // loggedIn 은 그 역할로 직접 로그인했는지만 본다. (교수 로그인으로 학생 화면을 열어 볼 수는 있어도, 학생으로 로그인한 것은 아니다)
-  student: { loginEnabled: student.enabled(), loggedIn: student.signedIn(req) },
+  student: { loginEnabled: student.enabled(), loggedIn: student.signedIn(req), guestEnabled: student.guestEnabled(), guest: student.isGuest(req) },
   eclass: { ...eclass.status(), local: fromThisPc(req) },
 }));
 
@@ -208,10 +208,17 @@ function courseOr404(code) {
   return course;
 }
 
-route('GET', /^\/api\/courses$/, () => ({ courses: store.listCourses().map(classroom.courseSummary) }));
+// 게스트 교수에게는 샘플 강의와 게스트가 만든 강의만 보여 준다
+route('GET', /^\/api\/courses$/, ({ guest }) => ({
+  guest: Boolean(guest),
+  courses: store.listCourses().filter((c) => !guest || guestCourse(c)).map(classroom.courseSummary),
+}));
 
-route('POST', /^\/api\/courses$/, async ({ req }) => {
+route('POST', /^\/api\/courses$/, async ({ req, guest }) => {
   const body = await readJson(req);
+  if (guest && store.listCourses().filter((c) => c.owner === 'guest').length >= GUEST_MAX_COURSES) {
+    throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
+  }
   const courseName = String(body.courseName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
   const section = String(body.section || '').replace(/\s+/g, ' ').trim().slice(0, 20);
   if (!courseName) throw httpError(400, '과목명을 적어 주세요.');
@@ -219,7 +226,8 @@ route('POST', /^\/api\/courses$/, async ({ req }) => {
     throw httpError(409, '같은 과목·분반의 강의가 이미 있어요. 그 강의에 자료를 추가해 주세요.');
   }
   const course = store.createCourse({ courseName, section });
-  logger.log('course.create', { course: course.code, courseName, section });
+  if (guest) markGuestOwned(course);
+  logger.log('course.create', { course: course.code, courseName, section, guest: Boolean(guest) });
   return { course: classroom.courseSummary(course) };
 });
 
@@ -242,12 +250,19 @@ route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params }) => {
 // 강의자료 목록 / 등록 / 삭제
 route('GET', /^\/api\/lectures$/, () => ({ lectures: store.listLectures().map(classroom.lectureSummary) }));
 
-route('POST', /^\/api\/lectures$/, async ({ req }) => {
+route('POST', /^\/api\/lectures$/, async ({ req, guest }) => {
   const body = await readJson(req);
   const course = store.getCourse(body.courseCode);
   if (!course) throw httpError(400, '강의자료를 넣을 강의를 찾을 수 없어요. 화면을 새로 고쳐 주세요.');
+  if (guest) {
+    if (!guestCourse(course)) throw guestDenied();
+    if (store.listLectures().filter((l) => l.owner === 'guest').length >= GUEST_MAX_FILES) {
+      throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
+    }
+  }
   const made = classroom.createLectureFromPages(course, body);
   if (!made.ok) throw httpError(400, made.message);
+  if (guest) markGuestOwned(made.lecture);
   logger.log('lecture.create', {
     lecture: made.lecture.code,
     course: course.code,
@@ -413,6 +428,39 @@ route('POST', api('/clusters/(q\\d+)/pin'), async ({ req, params }) => {
   return classroom.dashboard(lecture);
 });
 
+// 게스트 교수가 할 수 있는 일
+//   볼 수 있는 강의    : 샘플 강의, 게스트가 만든 강의 (계정으로 로그인한 교수가 만든 강의는 보이지 않는다)
+//   수업 진행·답변     : 위 강의의 자료
+//   자료 고치기·지우기 : 게스트가 올린 자료만 (샘플 자료는 그대로 둔다)
+//   e-Class 불러오기   : 못 한다
+// 링크만 아는 사람이 들어와 계정 교수의 수업을 끝내거나 자료를 지우지 못하게 하려는 것이다.
+const GUEST_MAX_COURSES = 10;
+const GUEST_MAX_FILES = 20;
+const guestCourse = (course) => Boolean(course && (course.sample || course.owner === 'guest'));
+const guestLecture = (lecture) => Boolean(lecture && (lecture.owner === 'guest' || guestCourse(store.getCourse(lecture.courseCode))));
+const guestOwnsLecture = (lecture) => Boolean(lecture && (lecture.owner === 'guest' || (store.getCourse(lecture.courseCode) || {}).owner === 'guest'));
+const guestDenied = () => httpError(403, '게스트는 샘플 강의와 게스트가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
+function markGuestOwned(item) {
+  item.owner = 'guest';
+  store.save();
+}
+/** 게스트 교수의 요청이 허용 범위 안인지 본다. 범위 밖이면 403. (강의 만들기·자료 올리기는 각 처리 함수에서 본다) */
+function guestGuard(method, pathname) {
+  if (pathname.startsWith('/api/eclass/')) throw httpError(403, '게스트는 e-Class 불러오기를 쓸 수 없어요.');
+  const course = pathname.match(/^\/api\/courses\/([^/]+)$/);
+  if (course && method === 'DELETE') {
+    const found = store.getCourse(course[1]);
+    if (found && found.owner !== 'guest') throw guestDenied();
+  }
+  const lecture = pathname.match(/^\/api\/lectures\/([^/]+)(\/|$)/);
+  if (lecture) {
+    const found = store.getLecture(lecture[1]);
+    if (!found) return; // 없는 자료는 처리 함수가 404 로 답한다
+    const changesFile = method === 'DELETE' || method === 'PUT'; // 자료 지우기, PDF·슬라이드 바꾸기
+    if (changesFile ? !guestOwnsLecture(found) : !guestLecture(found)) throw guestDenied();
+  }
+}
+
 // 로그인 (시연용 계정: 교수 1개, 학생 1개. .env 에 아이디·비밀번호를 설정한 쪽만 켜진다)
 // 교수만 쓰는 API. 여기 없는 것은 학생 화면이 쓰는 것(입장, 질문, 상태, 슬라이드 읽기)이거나 관리자 API(따로 인증)다.
 const PROFESSOR_ONLY = [
@@ -460,6 +508,15 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
     if (!result.ok) throw httpError(result.status, result.message); // 실패는 요청 오류로 기록된다 (아이디·비밀번호는 남기지 않는다)
     res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https'));
     logger.log(role + '.login', {});
+    return { ok: true, expiresAt: result.expiresAt };
+  });
+
+  // 게스트로 들어오기: 아이디·비밀번호 없이 둘러본다. 그 역할의 계정이 설정돼 있고 게스트 로그인이 켜져 있을 때만 된다.
+  route('POST', new RegExp(`^/api/${role}/guest$`), ({ req, res }) => {
+    const result = account.guestLogin();
+    if (!result.ok) throw httpError(result.status, result.message);
+    res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https'));
+    logger.log(role + '.guest', {});
     return { ok: true, expiresAt: result.expiresAt };
   });
 
@@ -532,6 +589,23 @@ route('DELETE', /^\/api\/admin\/accounts\/(professor|student)\/([A-Za-z0-9_-]{3,
   if (!accountRole(params[0]).remove(params[1])) throw httpError(400, '지울 수 없는 계정이에요. 기본 계정은 서버의 .env 파일에서 바꿔요.');
   logger.log('admin.account.remove', { role: params[0] });
   return { accounts: [...professor.list(), ...student.list()] };
+});
+
+// 게스트 로그인 켜고 끄기 (관리자만). 끄면 이미 들어와 있던 게스트도 바로 로그인이 풀린다.
+const guestStatus = () => ({ on: guestLogin.on(), locked: guestLogin.locked(), professor: professor.guestEnabled(), student: student.guestEnabled() });
+
+route('GET', /^\/api\/admin\/guest$/, ({ req }) => {
+  adminOr401(req);
+  return guestStatus();
+});
+
+route('PUT', /^\/api\/admin\/guest$/, async ({ req }) => {
+  adminOr401(req);
+  const body = await readJson(req);
+  if (guestLogin.locked()) throw httpError(409, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어서 여기서는 켤 수 없어요.');
+  store.setSetting('guest', body.on !== false);
+  logger.log('admin.guest', { on: body.on !== false });
+  return guestStatus();
 });
 
 // 토큰 사용량 (관리자만): 강의자료별 누적과, 동작 기록에 남은 AI 호출의 날짜별·종류별 합계
@@ -687,6 +761,7 @@ function serveStatic(pathname, req, res) {
     if (!professorAllowed(req)) return sendJson(res, 401, { message: '교수 화면에서만 열 수 있어요.', login: 'professor' });
     const lecture = store.getLecture(pdf[1]);
     if (!lecture || !lecture.hasPdf) return sendJson(res, 404, { message: 'PDF가 없어요.' });
+    if (professor.isGuest(req) && !guestLecture(lecture)) return sendJson(res, 403, { message: guestDenied().message });
     return sendFile(res, store.pdfPath(lecture.code), headOnly);
   }
 
@@ -716,12 +791,17 @@ const server = http.createServer(async (req, res) => {
       throw httpError(400, '주소가 올바르지 않아요.');
     }
     logRemote(req, pathname);
-    if (PROFESSOR_ONLY.some(([method, pattern]) => method === req.method && pattern.test(pathname))) professorOr401(req);
+    let guest = false;
+    if (PROFESSOR_ONLY.some(([method, pattern]) => method === req.method && pattern.test(pathname))) {
+      professorOr401(req);
+      guest = professor.isGuest(req);
+      if (guest) guestGuard(req.method, pathname);
+    }
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = pathname.match(r.pattern);
       if (!m) continue;
-      const result = await r.handler({ req, res, params: m.slice(1), query: url.searchParams });
+      const result = await r.handler({ req, res, params: m.slice(1), query: url.searchParams, guest });
       if (!res.writableEnded) sendJson(res, 200, result === undefined ? { ok: true } : result);
       return;
     }

@@ -442,8 +442,13 @@
     } else {
       document.getElementById('open-warning').hidden = false;
     }
-    // e-Class 연동은 .env 에 주소와 토큰이 있고, 서버를 켠 PC 에서 열었을 때만 보인다
-    if (info.eclass && info.eclass.enabled && info.eclass.local) panel.enableEclass(info.eclass.host);
+    const guest = Boolean(info.professor && info.professor.guest);
+    if (guest) {
+      document.getElementById('account').prepend(h('span', { class: 'pill warn', style: 'margin-right:6px' }, '게스트'));
+      listEl.before(h('p', { class: 'notice-bar info', style: 'margin-bottom:12px' }, '게스트로 둘러보는 중이에요. 샘플 강의와 게스트가 만든 강의만 보이고, 샘플 자료는 고치거나 지울 수 없어요. 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
+    }
+    // e-Class 연동은 .env 에 주소와 토큰이 있고, 서버를 켠 PC 에서 열었을 때만 보인다 (게스트에게는 보이지 않는다)
+    if (!guest && info.eclass && info.eclass.enabled && info.eclass.local) panel.enableEclass(info.eclass.host);
   }).catch(() => {});
 
   // 수업 화면에 다녀오면 수업 상태·질문 수가 바뀌어 있으므로 목록을 다시 읽는다

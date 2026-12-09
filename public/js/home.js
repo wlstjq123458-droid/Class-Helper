@@ -46,12 +46,7 @@
       error.textContent = '';
       try {
         await api('/api/' + r + '/login', { method: 'POST', body: { id: id.value.trim(), password: password.value } });
-        const next = nextFor(r) || (student ? null : '/p');
-        if (next) {
-          location.href = next;
-          return;
-        }
-        await load(false); // 학생: 방금 한 로그인을 유지한 채 입장 코드를 넣는 화면으로
+        await afterLogin(r);
       } catch (err) {
         error.textContent = err.message;
         password.value = '';
@@ -65,7 +60,41 @@
         ? '로그인한 뒤 QR 코드나 입장 코드로 수업에 들어가요. 질문은 임시 닉네임으로 올라가서 다른 학생과 교수님은 누가 썼는지 알 수 없어요.'
         : '강의와 강의자료를 관리하고 수업 화면을 여는 곳이에요.'),
       form,
+      guestEntry(r),
     ];
+  }
+
+  /** 로그인(또는 게스트 입장)에 성공한 뒤: 가려던 화면이 있으면 그곳으로, 학생은 입장 코드를 넣는 화면으로 */
+  async function afterLogin(r) {
+    const next = nextFor(r) || (r === 'student' ? null : '/p');
+    if (next) {
+      location.href = next;
+      return;
+    }
+    await load(false); // 학생: 방금 한 로그인을 유지한 채 입장 코드를 넣는 화면으로
+  }
+
+  /** 아이디·비밀번호 없이 둘러보는 게스트 입장. 서버에서 게스트 로그인이 켜져 있을 때만 보인다. */
+  function guestEntry(r) {
+    if (!account(r).guestEnabled) return null;
+    const student = r === 'student';
+    const button = h('button', { class: 'btn block', type: 'button', style: 'min-height:44px' }, icon('users', 16), student ? '게스트로 학생 화면 둘러보기' : '게스트로 교수 화면 둘러보기');
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('/api/' + r + '/guest', { method: 'POST', body: {} });
+        await afterLogin(r);
+      } catch (err) {
+        toast(err.message, 'error');
+        button.disabled = false;
+      }
+    });
+    return h('div', { class: 'home-guest' },
+      h('div', { class: 'home-or' }, h('span', null, '또는')),
+      button,
+      h('p', { class: 'muted tiny', style: 'margin-top:8px' }, student
+        ? '계정 없이 들어가요. 질문은 다른 학생과 똑같이 임시 닉네임으로 올라가요.'
+        : '계정 없이 들어가요. 샘플 강의와 게스트가 만든 강의만 다룰 수 있어요.'));
   }
 
   const logoutLink = (r) => (account(r).loginEnabled ? h('button', {
@@ -87,7 +116,7 @@
     });
     const live = h('div', { class: 'home-live' });
     clear(panel,
-      h('p', { class: 'muted small home-note' }, '교수님 화면의 QR 코드를 찍거나, 화면에 보이는 입장 코드를 넣어 주세요.'),
+      h('p', { class: 'muted small home-note' }, (account('student').guest ? '게스트로 들어와 있어요. ' : '') + '교수님 화면의 QR 코드를 찍거나, 화면에 보이는 입장 코드를 넣어 주세요.'),
       form,
       live,
       logoutLink('student'));
@@ -118,7 +147,7 @@
       return;
     }
     clear(panel,
-      h('p', { class: 'muted small home-note' }, account('professor').loginEnabled ? '교수로 로그인되어 있어요.' : '지금은 교수 화면이 로그인 없이 열려요.'),
+      h('p', { class: 'muted small home-note' }, account('professor').guest ? '게스트로 들어와 있어요.' : account('professor').loginEnabled ? '교수로 로그인되어 있어요.' : '지금은 교수 화면이 로그인 없이 열려요.'),
       h('a', { class: 'btn primary block', href: '/p', style: 'min-height:46px;font-size:15px' }, icon('screen', 17), '교수 화면 열기'),
       logoutLink('professor'));
   }

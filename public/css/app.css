@@ -367,6 +367,9 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .home-card .seg button { flex: 1; padding: 9px 12px; font-size: 14px; }
 .home-note { margin: 14px 0 12px; }
 .home-form { display: flex; flex-direction: column; gap: 10px; }
+.home-guest { margin-top: 14px; }
+.home-or { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; color: var(--text-2); font-size: 12px; }
+.home-or::before, .home-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .home-logout { display: block; margin: 14px auto 0; padding: 0; border: 0; background: none; color: var(--text-2); font-size: 13px; text-decoration: underline; cursor: pointer; }
 .home-lecture { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: inherit; text-decoration: none; }
 .home-lecture + .home-lecture { margin-top: 6px; }
