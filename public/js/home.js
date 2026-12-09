@@ -15,15 +15,19 @@
   const wanted = params.get('next') || '';
   const nextFor = (role) => (NEXT_OK[role].test(wanted) ? wanted : null);
 
-  // 첫 화면은 열 때마다 처음 상태에서 시작한다: 학생용 탭, 로그인 전. (마지막에 보던 탭이나 로그인 상태를 이어 가지 않는다)
+  // 첫 화면은 열 때마다 처음 모습에서 시작한다: 학생용 탭, 로그인 칸. (마지막에 보던 탭을 이어 가지 않는다)
   // 로그인이 필요한 화면에서 넘어온 경우에만 주소의 role 값으로 그 탭을 먼저 보여 준다.
+  // 남아 있는 로그인을 끊지는 않는다. 첫 화면을 열 때마다 로그아웃하면, 다른 탭에서 쓰고 있던 교수 화면이
+  // 갑자기 로그인 화면으로 튕긴다. (교수 화면의 ← 를 누르거나, 다른 탭에서 학생으로 로그인하려고 첫 화면을 여는 경우)
   let role = ['student', 'professor'].includes(params.get('role')) ? params.get('role') : 'student';
   try { localStorage.removeItem('ch_role'); } catch (e) { /* 예전 버전이 남긴 값 정리 */ }
   let info = null;
+  // 이 화면을 연 뒤에 여기서 로그인(또는 게스트 입장)한 역할. 그 전에는 로그인이 남아 있어도 로그인 칸을 보여 준다.
+  const entered = { student: false, professor: false };
 
   // 서버가 계정 정보를 주지 않으면(예전 서버) 로그인이 꺼진 것으로 본다
   const account = (r) => (info && info[r]) || { loginEnabled: false, loggedIn: false };
-  const needsLogin = (r) => account(r).loginEnabled && !account(r).loggedIn;
+  const needsLogin = (r) => account(r).loginEnabled && !(account(r).loggedIn && entered[r]);
 
   function loginForm(r) {
     const student = r === 'student';
@@ -61,17 +65,35 @@
         : '강의와 강의자료를 관리하고 수업 화면을 여는 곳이에요.'),
       form,
       guestEntry(r),
+      resumeLink(r),
     ];
+  }
+
+  /** 로그인이 아직 남아 있을 때: 다시 로그인하지 않고 이어서 쓰는 작은 링크 */
+  function resumeLink(r) {
+    if (!account(r).loggedIn) return null;
+    const label = (account(r).guest ? '게스트로 들어와 있어요' : '이미 로그인되어 있어요') + ' · ' + (r === 'student' ? '이어서 입장하기' : '교수 화면으로 돌아가기');
+    return h('button', {
+      class: 'home-logout',
+      type: 'button',
+      onclick: () => {
+        entered[r] = true;
+        const next = nextFor(r) || (r === 'student' ? null : '/p');
+        if (next) location.href = next;
+        else render();
+      },
+    }, label);
   }
 
   /** 로그인(또는 게스트 입장)에 성공한 뒤: 가려던 화면이 있으면 그곳으로, 학생은 입장 코드를 넣는 화면으로 */
   async function afterLogin(r) {
+    entered[r] = true;
     const next = nextFor(r) || (r === 'student' ? null : '/p');
     if (next) {
       location.href = next;
       return;
     }
-    await load(false); // 학생: 방금 한 로그인을 유지한 채 입장 코드를 넣는 화면으로
+    await load(); // 학생: 방금 한 로그인을 유지한 채 입장 코드를 넣는 화면으로
   }
 
   /** 아이디·비밀번호 없이 둘러보는 게스트 입장. 서버에서 게스트 로그인이 켜져 있을 때만 보인다. */
@@ -100,7 +122,10 @@
   const logoutLink = (r) => (account(r).loginEnabled ? h('button', {
     class: 'home-logout',
     onclick: async () => {
-      load(true);
+      // 누른 역할만 로그아웃한다 (다른 역할의 로그인은 그대로 둔다)
+      await api('/api/' + r + '/logout', { method: 'POST', body: {} }).catch(() => null);
+      entered[r] = false;
+      load();
     },
   }, '로그아웃') : null);
 
@@ -164,15 +189,9 @@
     else professorHome();
   }
 
-  /**
-   * 화면에 필요한 정보를 읽어 그린다.
-   * fresh=true: 첫 화면을 열었거나 새로 고친 경우. 남아 있던 로그인을 끝내고 로그인 칸부터 보여 준다.
-   */
-  async function load(fresh) {
+  /** 화면에 필요한 정보를 읽어 그린다 */
+  async function load() {
     try {
-      if (fresh) {
-        await Promise.all(['student', 'professor'].map((r) => api('/api/' + r + '/logout', { method: 'POST', body: {} }).catch(() => null)));
-      }
       info = await api('/api/info');
       render();
     } catch (err) {
@@ -186,7 +205,12 @@
   }));
 
   render();
-  load(true);
-  // 뒤로 가기로 돌아왔을 때도(브라우저가 예전 화면을 그대로 되살리는 경우) 처음 상태로 다시 시작한다
-  window.addEventListener('pageshow', (e) => { if (e.persisted) load(true); });
+  load();
+  // 뒤로 가기로 돌아왔을 때도(브라우저가 예전 화면을 그대로 되살리는 경우) 로그인 칸부터 다시 보여 준다
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    entered.student = false;
+    entered.professor = false;
+    load();
+  });
 })();
