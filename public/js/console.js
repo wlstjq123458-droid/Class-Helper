@@ -28,6 +28,9 @@
     shownSlide: 0, // 지금 무대에 그려진 슬라이드 번호
   };
 
+  // 슬라이드 위 필기. 그린 내용은 이 브라우저에만 남고 학생 화면으로 가지 않는다.
+  const sketch = CH.sketch({ stage: els.stage, storageKey: 'ch-sketch-' + code, onChange: () => { if (P.dash) render(); } });
+
   // ───────────────────────── 데이터 ─────────────────────────
 
   function applyDash(dash) {
@@ -141,6 +144,7 @@
     els.stage.style.removeProperty('--ratio');
     clear(els.slideHost, slideDom(slide));
     fitSlide();
+    sketch.setSlide(P.shownSlide);
   }
 
   async function drawSlide(no) {
@@ -158,6 +162,7 @@
       const ratio = Math.min(Math.max(canvas.width / canvas.height, 1), 2.4);
       els.stage.style.setProperty('--ratio', String(ratio));
       clear(els.slideHost, h('div', { class: 'slide-pdf' }, canvas));
+      sketch.setSlide(no);
     } catch (e) {
       if (P.shownSlide === no) showTextSlide(slide); // PDF 를 못 그리면 글로 대신 보여 준다
     }
@@ -194,11 +199,26 @@
         class: 'btn' + (P.overlay ? ' on' : ''), 'aria-pressed': P.overlay ? 'true' : 'false', title: '슬라이드 위에 QR과 질문 수를 겹쳐 보여요 (Q 키)',
         onclick: toggleOverlay,
       }, icon('qr', 16), P.overlay ? 'QR 겹쳐 보기 끄기' : 'QR 겹쳐 보기'),
+      h('button', {
+        class: 'btn' + (sketch.isOn() ? ' on' : ''), 'aria-pressed': sketch.isOn() ? 'true' : 'false', title: '슬라이드 위에 펜으로 적어요. 학생 화면에는 보이지 않아요. (D 키)',
+        onclick: sketch.toggle,
+      }, icon('edit', 16), sketch.isOn() ? '필기 끄기' : '필기'),
       h('span', { class: 'spacer' }),
       questionText ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
       d.session.status === 'idle'
         ? h('p', { class: 'notice-bar warn', style: 'flex-basis:100%;margin-top:4px' }, '수업 시작 전이에요. 학생들은 입장만 할 수 있고, 오른쪽 위의 "수업 시작"을 눌러야 질문할 수 있어요.')
-        : null);
+        : null,
+      lastClassNote(d, no));
+  }
+
+  /** 수업이 끝나 있을 때: 지난 수업에서 어디까지 나갔는지, 그리고 이어서 할 쪽으로 가는 버튼 */
+  function lastClassNote(d, no) {
+    const p = d.progress;
+    if (!p || !p.reached || d.session.status === 'live') return null;
+    const next = Math.min(p.reached + 1, P.slides.length);
+    return h('p', { class: 'notice-bar info', style: 'flex-basis:100%;margin-top:4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap' },
+      h('span', null, p.done ? '지난 수업에서 이 자료를 끝까지 나갔어요.' : '지난 수업은 p.' + p.reached + ' / ' + p.total + '까지 나갔어요.'),
+      !p.done && no !== next ? h('button', { class: 'btn sm', type: 'button', onclick: () => moveSlide(next) }, 'p.' + next + '부터 이어서 보기') : null);
   }
 
   function toggleOverlay() {
@@ -440,8 +460,11 @@
 
   /** 수업 종료: 끝내자마자 이번 수업에서 가장 많이 나온 질문을 순서대로 보여 준다 */
   async function endClass() {
-    const data = await session('end', null, '수업을 종료했어요. 학생들의 복습노트가 완성됐어요.');
-    if (data) openTopQuestions();
+    const data = await session('end', null, null);
+    if (!data) return;
+    const p = data.progress;
+    toast('수업을 종료했어요. 학생들의 복습노트가 완성됐어요.' + (p && p.reached ? ' 진도는 p.' + p.reached + '까지로 기록했어요.' : ''));
+    openTopQuestions();
   }
 
   /**
@@ -572,6 +595,8 @@
     if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); goSlide(no + 1); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goSlide(no - 1); }
     else if ((e.key === 'q' || e.key === 'Q' || e.key === 'ㅂ') && !e.ctrlKey && !e.metaKey && !e.altKey) toggleOverlay(); // 한글 입력 상태의 Q 는 ㅂ
+    else if ((e.key === 'd' || e.key === 'D' || e.key === 'ㅇ') && !e.ctrlKey && !e.metaKey && !e.altKey) sketch.toggle(); // 필기 켜고 끄기 (한글 입력 상태의 D 는 ㅇ)
+    else if ((e.key === 'z' || e.key === 'Z' || e.key === 'ㅋ') && (e.ctrlKey || e.metaKey) && sketch.isOn()) { e.preventDefault(); sketch.undo(); }
   });
 
   // 창 크기가 바뀌거나 전체 화면을 오가면 글 슬라이드의 글자 크기를 다시 맞춘다

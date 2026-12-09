@@ -454,3 +454,44 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .theme-preview .body { display: flex; align-items: center; gap: 6px; padding: 10px; }
 .theme-preview .body i { flex: 1; height: 34px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.06); }
 .theme-preview .body b { width: 34px; height: 16px; border-radius: 4px; }
+
+/* ── 진도 (교수 화면의 강의 목록) ── */
+.prog { display: inline-block; flex: none; width: 120px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; vertical-align: middle; }
+.prog i { display: block; height: 100%; border-radius: 99px; background: var(--primary); }
+.prog.live i { background: var(--ok); }
+.prog-line { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 12px; color: var(--text-2); }
+.prog-line.done { color: var(--ok); }
+.prog-line.done .prog i { background: var(--ok); }
+.course-prog { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--primary-weak); font-size: 13px; color: var(--text-2); }
+.course-prog b { color: var(--primary-dark); min-width: 68px; }
+.course-prog .prog { width: 160px; background: #fff; }
+.prog-over { display: grid; gap: 2px; }
+.prog-over-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.prog-over-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) 140px 44px minmax(0, 2.4fr); align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; color: inherit; text-decoration: none; font-size: 13px; }
+.prog-over-row:hover { background: var(--primary-weak); }
+.prog-over-row .n { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog-over-row .prog { width: 100%; }
+.prog-over-row .p { font-weight: 700; color: var(--primary-dark); text-align: right; }
+.prog-over-row .x { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) {
+  .prog-over-row { grid-template-columns: minmax(0, 1fr) 90px 40px; }
+  .prog-over-row .x { grid-column: 1 / -1; white-space: normal; }
+}
+
+/* ── 슬라이드 위 필기 (수업 화면) ── */
+.sk-canvas { position: absolute; z-index: 3; pointer-events: none; touch-action: none; }
+.sk-canvas.on { pointer-events: auto; cursor: crosshair; }
+.sk-bar { position: absolute; z-index: 5; left: 8px; right: 8px; bottom: 10px; width: fit-content; margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 4px; flex-wrap: wrap; padding: 5px 7px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255, 255, 255, 0.97); box-shadow: 0 6px 22px rgba(15, 23, 42, 0.2); font-size: 13px; color: #1f2937; }
+.sk-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 30px; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.sk-bar button:hover:not(:disabled) { background: #eef1f6; }
+.sk-bar button:disabled { opacity: 0.35; cursor: default; }
+.sk-bar button[aria-pressed="true"] { background: #1f2937; color: #fff; }
+.sk-bar .sk-sep { width: 1px; height: 20px; margin: 0 3px; background: #d7dbe3; }
+.sk-bar .sk-color { width: 30px; padding: 0; }
+.sk-bar .sk-color i { display: block; width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
+.sk-bar .sk-color[aria-pressed="true"] { background: none; box-shadow: inset 0 0 0 2px #1f2937; }
+.sk-bar .sk-size { width: 30px; padding: 0; }
+.sk-bar .sk-size i { display: block; border-radius: 50%; background: currentColor; }
+.sk-fab { display: none; position: absolute; z-index: 5; left: 12px; bottom: 12px; width: 38px; height: 38px; place-items: center; border: 0; border-radius: 50%; background: rgba(31, 41, 55, 0.55); color: #fff; cursor: pointer; opacity: 0.45; }
+.sk-fab:hover, .sk-fab:focus-visible { opacity: 1; }
+.stage:fullscreen .sk-fab:not([hidden]) { display: grid; }

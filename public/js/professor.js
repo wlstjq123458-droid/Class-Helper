@@ -15,6 +15,79 @@
     eclass: { enabled: false, host: '' },
   };
 
+  // ───────────────────────── 진도 ─────────────────────────
+  // 수업을 끝낼 때 서버가 "몇 쪽까지 넘겼는지"를 남긴다. 강의(분반)마다 자료가 따로 있어서 분반별로 따로 쌓인다.
+
+  const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+  const dayText = (ms) => {
+    const d = new Date(ms);
+    return (d.getMonth() + 1) + '월 ' + d.getDate() + '일(' + DAYS[d.getDay()] + ')';
+  };
+  const noProgress = { reached: 0, total: 0, done: false, endedAt: null, classes: 0 };
+  const prog = (lec) => lec.progress || noProgress; // 예전 서버는 진도를 주지 않는다
+
+  function progressBar(reached, total, live) {
+    const pct = total ? Math.round((reached / total) * 100) : 0;
+    return h('span', { class: 'prog' + (live ? ' live' : ''), role: 'img', 'aria-label': '진도 ' + pct + '%' }, h('i', { style: 'width:' + pct + '%' }));
+  }
+
+  /** 자료 하나의 진도 한 줄 */
+  function fileProgress(lec) {
+    const p = prog(lec);
+    const live = lec.status === 'live';
+    let text;
+    if (live) text = '수업 중 · 지금 p.' + lec.currentSlide + (p.reached > lec.currentSlide ? ' (p.' + p.reached + '까지 나감)' : '');
+    else if (!p.reached) text = '아직 수업하지 않았어요';
+    else {
+      text = (p.done ? '끝까지 나갔어요' : 'p.' + p.reached + ' / ' + p.total + '까지 나갔어요')
+        + (p.endedAt ? ' · ' + dayText(p.endedAt) + ' 수업 종료' : '')
+        + (p.classes > 1 ? ' · 수업 ' + p.classes + '번' : '');
+    }
+    return h('div', { class: 'prog-line' + (p.done ? ' done' : '') }, progressBar(p.reached, p.total, live), h('span', null, text));
+  }
+
+  /** 강의(분반) 하나의 진도 요약: 전체 쪽수 중 얼마나 나갔는지, 다음 수업은 어디부터인지 */
+  function courseProgress(course) {
+    const files = course.files;
+    const total = files.reduce((sum, f) => sum + prog(f).total, 0);
+    const reached = files.reduce((sum, f) => sum + prog(f).reached, 0);
+    const doneCount = files.filter((f) => prog(f).done).length;
+    const live = files.find((f) => f.status === 'live');
+    const next = files.find((f) => !prog(f).done);
+    const last = files.reduce((max, f) => Math.max(max, prog(f).endedAt || 0), 0);
+    let nextText;
+    if (live) nextText = '지금 수업 중: ' + lectureLine(live) + ' p.' + live.currentSlide;
+    else if (!reached) nextText = '아직 수업 전';
+    else if (!next) nextText = '올린 자료를 모두 끝냈어요';
+    else nextText = '다음 수업: ' + lectureLine(next) + (prog(next).reached ? ' p.' + (prog(next).reached + 1) + '부터' : ' 처음부터');
+    return { total, reached, doneCount, live: Boolean(live), last, nextText, pct: total ? Math.round((reached / total) * 100) : 0 };
+  }
+
+  function courseProgressLine(course) {
+    if (!course.files.length) return null;
+    const c = courseProgress(course);
+    return h('div', { class: 'course-prog' },
+      h('b', null, '진도 ' + c.pct + '%'),
+      progressBar(c.reached, c.total, c.live),
+      h('span', null, '자료 ' + course.files.length + '개 중 ' + c.doneCount + '개 완료 · ' + c.nextText));
+  }
+
+  /** 강의가 둘 이상이면 맨 위에 분반별 진도를 한 줄씩 나란히 보여 준다 */
+  function progressOverview() {
+    const rows = P.courses.filter((c) => c.files.length);
+    if (rows.length < 2) return null;
+    return h('div', { class: 'card prog-over' },
+      h('div', { class: 'prog-over-head' }, h('b', null, '분반별 진도'), h('span', { class: 'small muted' }, '수업을 종료할 때마다 어디까지 나갔는지 기록돼요.')),
+      rows.map((course) => {
+        const c = courseProgress(course);
+        return h('a', { class: 'prog-over-row', href: '#course-' + course.code },
+          h('span', { class: 'n' }, courseLine(course)),
+          progressBar(c.reached, c.total, c.live),
+          h('span', { class: 'p' }, c.pct + '%'),
+          h('span', { class: 'x' }, c.nextText + (c.last && !c.live ? ' · 마지막 수업 ' + dayText(c.last) : '')));
+      }));
+  }
+
   // ───────────────────────── 강의 목록 ─────────────────────────
 
   function fileRow(lec) {
@@ -22,7 +95,8 @@
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         h('div', { class: 't' }, lectureLine(lec), ' ', statusPill(lec.status)),
-        h('div', { class: 's' }, '슬라이드 ' + lec.slideCount + '쪽 · 입장 ' + lec.joined + '명 · 질문 ' + lec.questions + '건' + (sample ? ' · 샘플' : ''))),
+        h('div', { class: 's' }, '슬라이드 ' + lec.slideCount + '쪽 · 입장 ' + lec.joined + '명 · 질문 ' + lec.questions + '건' + (sample ? ' · 샘플' : '')),
+        fileProgress(lec)),
       h('a', { class: 'btn primary sm', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
       sample ? null : h('a', { class: 'btn sm', href: '/p/' + lec.code + '/edit' }, icon('edit', 16), '자료 수정'),
       sample ? null : h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
@@ -41,6 +115,7 @@
         }, icon('qr', 16), 'QR'),
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
         course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': courseLine(course) + ' 강의 삭제', onclick: () => removeCourse(course) }, icon('trash', 16))),
+      courseProgressLine(course),
       course.files.length
         ? h('div', { class: 'file-rows' }, course.files.map(fileRow))
         : h('p', { class: 'small muted', style: 'margin-top:10px' }, '아직 강의자료가 없어요. "자료 추가"를 눌러 PDF를 올려 주세요. 여러 개를 한꺼번에 올릴 수 있어요.'));
@@ -50,7 +125,7 @@
 
   function renderList() {
     clear(listEl, P.courses.length
-      ? P.courses.map(courseCard)
+      ? [progressOverview(), ...P.courses.map(courseCard)]
       : h('p', { class: 'muted' }, '아직 강의가 없어요. 아래에서 강의를 추가해 주세요.'));
   }
 
