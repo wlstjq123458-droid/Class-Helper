@@ -272,6 +272,23 @@
     return close;
   }
 
+  /**
+   * 영상을 이 화면 위의 창에서 튼다. (영상 주소로 바로 넘어가면 브라우저나 내려받기 프로그램이 파일로 받아 버리기도 한다)
+   * 창을 닫으면 재생을 멈춘다.
+   */
+  function videoModal(title, src) {
+    let video;
+    return modal(title, (box) => {
+      box.classList.add('video-modal');
+      video = h('video', { src, controls: true, autoplay: true, playsinline: true, preload: 'metadata', controlslist: 'nodownload', oncontextmenu: (e) => e.preventDefault() });
+      box.append(video);
+    }, () => {
+      video.pause();
+      video.removeAttribute('src'); // 받던 것도 끊는다
+      video.load();
+    });
+  }
+
   /** "QR 코드 확인" 창 */
   async function openQrModal(lec) {
     let bases;
@@ -350,5 +367,5 @@
     });
   }
 
-  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, openQrModal, engineBadge, confirmBox };
+  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, videoModal, openQrModal, engineBadge, confirmBox };
 })();

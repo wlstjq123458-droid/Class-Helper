@@ -1,7 +1,7 @@
 /* 관리자 모드: 익명 질문의 작성자를 건별로 확인한다. 확인할 때마다 사유를 적고 기록이 남는다. */
 (function () {
   'use strict';
-  const { h, clear, icon, toast, courseLine, lectureLine, statusPill, modal } = CH;
+  const { h, clear, icon, toast, courseLine, lectureLine, statusPill, modal, videoModal } = CH;
 
   const root = document.getElementById('root');
   const topActions = document.getElementById('top-actions');
@@ -562,7 +562,7 @@
         h('div', { class: 'row wrap', style: 'gap:8px;margin-top:10px' },
           input,
           h('button', { type: 'button', class: 'btn primary sm', disabled: A.videoBusy, onclick: () => uploadVideo(input.files[0]) }, '올리기'),
-          h('a', { class: 'btn sm', href: v.url, target: '_blank', rel: 'noopener' }, '지금 영상 보기'),
+          h('a', { class: 'btn sm', href: v.url, onclick: (e) => { e.preventDefault(); videoModal('첫 화면 소개 영상', v.url + '?' + Date.now()); } }, '지금 영상 보기'),
           v.custom ? h('button', { type: 'button', class: 'btn sm', disabled: A.videoBusy, onclick: resetVideo }, '기본 영상으로 되돌리기') : null),
         v.custom && v.storage !== 'db' ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '지금은 서버의 파일에만 저장돼요. 다시 배포해서 파일이 지워지면 기본 영상으로 돌아가요.') : null,
         h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '첫 화면 로그인 카드의 "Class Helper란?" 을 누르면 이 영상이 열려요. mp4 파일을 ' + v.limitMb + 'MB 까지 올릴 수 있어요. 로그인하지 않은 사람도 볼 수 있으니 실제 학생 정보나 비밀번호가 보이는 영상은 올리지 마세요.')),

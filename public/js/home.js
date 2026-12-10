@@ -236,6 +236,15 @@
     render();
   }));
 
+  // "Class Helper란?": 다른 탭으로 넘어가지 않고 이 화면 위의 창에서 소개 영상을 튼다
+  const about = document.querySelector('.home-about a');
+  if (about) {
+    about.addEventListener('click', (e) => {
+      e.preventDefault();
+      CH.videoModal('Class Helper란?', about.getAttribute('href'));
+    });
+  }
+
   render();
   load();
   // 뒤로 가기로 돌아왔을 때도(브라우저가 예전 화면을 그대로 되살리는 경우) 로그인 칸부터 다시 보여 준다
