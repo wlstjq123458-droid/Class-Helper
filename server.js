@@ -48,6 +48,7 @@ const MIME = {
   '.ico': 'image/x-icon',
   '.pdf': 'application/pdf',
   '.txt': 'text/plain; charset=utf-8',
+  '.mp4': 'video/mp4',
 };
 
 // ───────────────────────── 공통 도우미 ─────────────────────────
@@ -729,17 +730,37 @@ const PAGES = [
   [new RegExp(`^/j/${CODE}/?$`), 'student.html'],
 ];
 
-function sendFile(res, file, headOnly) {
+/**
+ * range: 요청의 Range 머리글. 영상은 브라우저가 조각으로 달라고 하므로(아이폰은 이게 없으면 재생하지 않는다)
+ * 영상 파일에만 부분 전송(206)을 해 준다.
+ */
+function sendFile(res, file, headOnly, range) {
   fs.stat(file, (err, stat) => {
     if (err || !stat.isFile()) {
       sendJson(res, 404, { message: '없는 주소예요.' });
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
-      'Content-Length': stat.size,
-      'Cache-Control': 'no-store', // 시연 중 예전 화면이 캐시에 남지 않게
-    });
+    const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    const video = type.startsWith('video/');
+    const headers = {
+      'Content-Type': type,
+      'Cache-Control': video ? 'public, max-age=3600' : 'no-store', // 시연 중 예전 화면이 캐시에 남지 않게 (영상은 커서 한 시간 둔다)
+    };
+    if (video) headers['Accept-Ranges'] = 'bytes';
+    const part = video ? /^bytes=(\d*)-(\d*)$/.exec(String(range || '').trim()) : null;
+    if (part && (part[1] || part[2])) {
+      // "bytes=100-" 는 100번째부터 끝까지, "bytes=-500" 은 마지막 500바이트
+      const start = part[1] === '' ? Math.max(0, stat.size - Number(part[2])) : Number(part[1]);
+      const end = part[1] === '' || part[2] === '' ? stat.size - 1 : Math.min(Number(part[2]), stat.size - 1);
+      if (start > end || start >= stat.size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        return res.end();
+      }
+      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+      if (headOnly) return res.end();
+      return fs.createReadStream(file, { start, end }).pipe(res);
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': stat.size });
     if (headOnly) res.end();
     else fs.createReadStream(file).pipe(res);
   });
@@ -770,7 +791,7 @@ function serveStatic(pathname, req, res) {
 
   const file = path.normalize(path.join(PUBLIC_DIR, pathname));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return sendJson(res, 403, { message: '접근할 수 없어요.' });
-  return sendFile(res, file, headOnly);
+  return sendFile(res, file, headOnly, req.headers.range);
 }
 
 // ───────────────────────── 서버 시작 ─────────────────────────
