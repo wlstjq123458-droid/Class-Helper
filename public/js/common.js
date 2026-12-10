@@ -218,11 +218,41 @@
     return h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status] || status);
   }
 
-  function modal(title, build) {
+  /**
+   * #2 AI 상태 배지. Claude 로 설정돼 있어도 최근 호출이 실패했으면(note 가 있으면) 초록색으로 두지 않는다.
+   * 실패한 채 초록색 "AI: Claude" 가 보이면, 학생은 모의 답변을 받는데 교수는 정상인 줄 안다.
+   */
+  function engineBadge(e) {
+    if (!e) return null;
+    if (e.engine === 'claude' && !e.note) return h('span', { class: 'pill live', title: 'Claude가 답하고 있어요' }, 'AI: Claude');
+    if (e.engine === 'claude') return h('span', { class: 'pill danger', title: e.note }, icon('alert', 13), 'AI: 모의 엔진 (Claude 연결 오류)');
+    return h('span', { class: 'pill warn', title: e.note || '' }, 'AI: 모의 엔진');
+  }
+
+  /** 되돌리기 어려운 동작 앞의 확인 창. 확인을 누르면 true. */
+  function confirmBox(title, message, okLabel, danger) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      const close = modal(title, (box, closeIt) => {
+        const ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'button', onclick: () => { finish(true); closeIt(); } }, okLabel);
+        box.append(
+          h('p', { class: 'small muted' }, message),
+          h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:16px' },
+            h('button', { class: 'btn', type: 'button', onclick: () => { finish(false); closeIt(); } }, '취소'),
+            ok));
+        setTimeout(() => ok.focus(), 0);
+      }, () => finish(false));
+      return close;
+    });
+  }
+
+  function modal(title, build, onClose) {
     const back = h('div', { class: 'modal-back', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
     const close = () => {
       back.remove();
       document.removeEventListener('keydown', onKey);
+      if (onClose) onClose();
     };
     const onKey = (e) => {
       if (e.key === 'Escape') close();
@@ -289,37 +319,36 @@
       };
       timer = setInterval(readJoined, 2000);
       setTimeout(readJoined, 0); // 창이 화면에 붙은 뒤에 처음 읽는다
-      box.append(
-        h('p', { class: 'small muted', style: 'margin-bottom:10px' }, courseLine(lec) + ' · 이 QR 하나로 들어오면, 교수님이 수업을 시작한 강의자료가 열려요.'),
-        qrBox,
-        joinedLine,
-        urlBox,
-        h('div', { class: 'qr-code-line' }, '입장 코드', h('b', null, joinCode)),
-      );
+      // #12 한 화면에 들어오게: QR → 입장 코드·인원 → 버튼. 주소 고르기와 문제 해결은 접어 둔다.
+      const more = h('details', { class: 'qr-more' }, h('summary', null, '주소 바꾸기 · 휴대폰에서 안 열릴 때'));
       if (bases.list.length > 1) {
         const select = h('select', { class: 'input', 'aria-label': 'QR에 넣을 주소', onchange: (e) => { current = e.target.value; draw(); } },
           bases.list.map((b) => h('option', { value: b.url }, b.label + ' — ' + b.url)));
-        box.append(h('label', { class: 'field', style: 'margin-top:12px' }, h('span', null, 'QR에 넣을 주소 (휴대폰이 접속할 주소)'), select));
+        more.append(h('label', { class: 'field' }, h('span', null, 'QR에 넣을 주소 (휴대폰이 접속할 주소)'), select));
+      }
+      more.append(urlBox);
+      if (!bases.phoneReady) more.append(h('p', { class: 'notice-bar warn' }, '네트워크 주소를 찾지 못해 이 QR은 이 PC에서만 열려요. Wi-Fi 연결을 확인한 뒤 서버를 다시 켜 주세요.'));
+      if (!bases.info.publicUrl) {
+        more.append(h('ol', { style: 'padding-left:18px;display:flex;flex-direction:column;gap:3px' },
+          h('li', null, '휴대폰이 LTE/5G가 아니라 PC와 같은 Wi-Fi에 연결되어 있는지 확인해요.'),
+          h('li', null, 'PC의 Windows 방화벽에서 이 서버의 포트(' + bases.info.port + ')로 들어오는 연결을 허용해요.'),
+          h('li', null, '학교 Wi-Fi처럼 기기끼리의 연결을 막는 곳에서는 휴대폰 핫스팟에 PC를 연결한 뒤 이 페이지를 새로 고쳐요.')));
       }
       box.append(
-        bases.phoneReady
-          ? h('p', { class: 'notice-bar info', style: 'margin-top:12px' },
-              bases.info.student && bases.info.student.loginEnabled ? '휴대폰 카메라로 찍고 학생 계정으로 로그인하면 설치 없이 입장해요.' : '휴대폰 카메라로 찍으면 설치나 로그인 없이 바로 입장해요.',
-              bases.info.publicUrl ? '' : ' (PC와 같은 Wi-Fi에 연결되어 있어야 해요.)')
-          : h('p', { class: 'notice-bar warn', style: 'margin-top:12px' }, '네트워크 주소를 찾지 못해 이 QR은 이 PC에서만 열려요. Wi-Fi 연결을 확인한 뒤 서버를 다시 켜 주세요.'),
-        bases.info.publicUrl ? null : h('details', { class: 'small muted', style: 'margin-top:10px' },
-          h('summary', { style: 'cursor:pointer;font-weight:600' }, '휴대폰에서 안 열릴 때'),
-          h('ol', { style: 'margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:3px' },
-            h('li', null, '휴대폰이 LTE/5G가 아니라 PC와 같은 Wi-Fi에 연결되어 있는지 확인해요.'),
-            h('li', null, 'PC의 Windows 방화벽에서 이 서버의 포트(' + bases.info.port + ')로 들어오는 연결을 허용해요.'),
-            h('li', null, '학교 Wi-Fi처럼 기기끼리의 연결을 막는 곳에서는 휴대폰 핫스팟에 PC를 연결한 뒤 이 페이지를 새로 고쳐요.'))),
+        h('p', { class: 'small muted', style: 'margin-bottom:10px' }, courseLine(lec) + ' · ' + (
+          !bases.phoneReady ? '이 QR은 지금 이 PC에서만 열려요.'
+            : bases.info.student && bases.info.student.loginEnabled ? '휴대폰 카메라로 찍고 학생 계정으로 로그인하면 바로 입장해요.'
+              : '휴대폰 카메라로 찍으면 설치 없이 바로 입장해요.')),
+        qrBox,
+        h('div', { class: 'qr-meta' }, h('div', { class: 'qr-code-line' }, '입장 코드', h('b', null, joinCode)), joinedLine),
         h('div', { class: 'row', style: 'margin-top:12px' },
           h('a', { class: 'btn primary', style: 'flex:1', href: '/j/' + joinCode, target: '_blank', rel: 'noopener' }, '이 기기에서 학생 화면 열기'),
           h('button', { class: 'btn', onclick: async () => toast((await copyText(current + '/j/' + joinCode)) ? '주소를 복사했어요' : '복사하지 못했어요') }, icon('copy'), '주소 복사')),
+        more,
       );
       draw();
     });
   }
 
-  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, openQrModal };
+  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, openQrModal, engineBadge, confirmBox };
 })();

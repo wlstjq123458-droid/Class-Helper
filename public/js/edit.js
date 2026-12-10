@@ -44,7 +44,8 @@
       const edit = data.edit;
       document.title = lectureLine(lec) + ' · 강의자료 수정';
       $('title').textContent = '강의자료 수정 · ' + lectureLine(lec);
-      $('subtitle').textContent = courseLine(lec) + ' · 입장 코드 ' + lec.code;
+      // #3 학생에게 보이는 입장 코드는 강의(분반) 코드 하나다. 자료 코드(lec.code)는 주소에만 쓴다
+      $('subtitle').textContent = courseLine(lec) + (lec.joinCode ? ' · 학생 입장 코드 ' + lec.joinCode : '');
 
       if (!edit.canEdit) {
         clear($('notices'), h('p', { class: 'notice-bar warn' }, '샘플 강의는 화면에서 수정할 수 없어요. 새 강의자료를 "직접 입력"으로 등록하면 자유롭게 고칠 수 있어요.'));

@@ -4,7 +4,7 @@
   const { h, clear, icon, api, toast, courseLine, lectureLine } = CH;
 
   const panel = document.getElementById('panel');
-  const tabs = [...document.querySelectorAll('.home-card .seg button')];
+  const tabs = [...document.querySelectorAll('.home-tabs button')];
   const params = new URLSearchParams(location.search);
 
   // 로그인한 뒤 돌아갈 곳. 우리 화면의 주소 꼴만 받는다 (다른 사이트로 보내는 주소가 들어와도 따르지 않는다)
@@ -33,11 +33,22 @@
     const student = r === 'student';
     const id = h('input', { class: 'input', name: 'id', autocomplete: 'username', autocapitalize: 'off', spellcheck: 'false', maxlength: '40', inputmode: student ? 'numeric' : null, placeholder: student ? '학번' : '교수 아이디', required: true });
     const password = h('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', maxlength: '100', placeholder: '비밀번호', required: true });
+    // #20 비밀번호 보기: 휴대폰에서 잘못 친 글자를 확인할 수 있게
+    const pwToggle = h('button', {
+      class: 'pw-toggle', type: 'button', 'aria-label': '비밀번호 보기', 'aria-pressed': 'false',
+      onclick: () => {
+        const show = password.type === 'password';
+        password.type = show ? 'text' : 'password';
+        pwToggle.textContent = show ? '숨기기' : '보기';
+        pwToggle.setAttribute('aria-pressed', String(show));
+        pwToggle.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 보기');
+      },
+    }, '보기');
     const error = h('p', { class: 'small', style: 'color:var(--danger);min-height:1.2em', role: 'alert' });
-    const button = h('button', { class: 'btn primary block', type: 'submit', style: 'min-height:46px;font-size:15px' }, student ? '학생으로 로그인' : '교수로 로그인');
+    const button = h('button', { class: 'btn primary block', type: 'submit' }, student ? '학생으로 로그인' : '교수로 로그인');
     const form = h('form', { class: 'home-form', novalidate: true },
       h('label', { class: 'field' }, h('span', null, student ? '아이디 (학번)' : '아이디'), id),
-      h('label', { class: 'field' }, h('span', null, '비밀번호'), password),
+      h('div', { class: 'field' }, h('label', { for: 'home-pw', style: 'font-size:13px;font-weight:700' }, '비밀번호'), h('div', { class: 'pw-wrap' }, password, pwToggle)),
       error,
       button);
     form.addEventListener('submit', async (e) => {
@@ -58,31 +69,44 @@
         button.disabled = false;
       }
     });
-    setTimeout(() => id.focus(), 0);
+    password.id = 'home-pw';
+    const resume = resumeBanner(r);
+    if (!resume) setTimeout(() => id.focus(), 0);
     return [
+      resume,
       h('p', { class: 'muted small home-note' }, student
         ? '로그인한 뒤 QR 코드나 입장 코드로 수업에 들어가요. 질문은 임시 닉네임으로 올라가서 다른 학생과 교수님은 누가 썼는지 알 수 없어요.'
         : '강의와 강의자료를 관리하고 수업 화면을 여는 곳이에요.'),
       form,
       guestEntry(r),
-      resumeLink(r),
     ];
   }
 
-  /** 로그인이 아직 남아 있을 때: 다시 로그인하지 않고 이어서 쓰는 작은 링크 */
-  function resumeLink(r) {
+  /**
+   * #21 로그인이 아직 남아 있을 때: 로그인 칸 위에 눈에 띄게 "이어서 하기"를 둔다.
+   * (공용 시연 계정이라 로그인 칸은 그대로 보여 주되, 이미 들어와 있는 사람이 다시 로그인하지 않아도 되게)
+   */
+  function resumeBanner(r) {
     if (!account(r).loggedIn) return null;
-    const label = (account(r).guest ? '게스트로 들어와 있어요' : '이미 로그인되어 있어요') + ' · ' + (r === 'student' ? '이어서 입장하기' : '교수 화면으로 돌아가기');
-    return h('button', {
-      class: 'home-logout',
-      type: 'button',
-      onclick: () => {
-        entered[r] = true;
-        const next = nextFor(r) || (r === 'student' ? null : '/p');
-        if (next) location.href = next;
-        else render();
-      },
-    }, label);
+    const go = () => {
+      entered[r] = true;
+      const next = nextFor(r) || (r === 'student' ? null : '/p');
+      if (next) location.href = next;
+      else render();
+    };
+    return h('div', { class: 'home-resume' },
+      h('span', null, account(r).guest ? '게스트로 들어와 있어요' : '이미 로그인되어 있어요'),
+      h('button', { class: 'btn primary sm', type: 'button', onclick: go }, r === 'student' ? '이어서 입장하기' : '교수 화면으로 돌아가기'));
+  }
+
+  /** #10 이 기기에서 최근에 들어간 수업 (학생 화면이 입장할 때 기록해 둔다). 학번·이름은 남기지 않는다. */
+  function recentLectures() {
+    try {
+      const list = JSON.parse(localStorage.getItem('ch_recent') || '[]');
+      return Array.isArray(list) ? list.filter((x) => x && /^[A-Z0-9]{4,8}$/.test(x.code)).slice(0, 4) : [];
+    } catch (e) {
+      return [];
+    }
   }
 
   /** 로그인(또는 게스트 입장)에 성공한 뒤: 가려던 화면이 있으면 그곳으로, 학생은 입장 코드를 넣는 화면으로 */
@@ -140,10 +164,18 @@
       else toast('입장 코드는 영문과 숫자 4~8자예요', 'error');
     });
     const live = h('div', { class: 'home-live' });
+    const recent = recentLectures();
     clear(panel,
       h('p', { class: 'muted small home-note' }, (account('student').guest ? '게스트로 들어와 있어요. ' : '') + '교수님 화면의 QR 코드를 찍거나, 화면에 보이는 입장 코드를 넣어 주세요.'),
       form,
       live,
+      recent.length
+        ? h('div', null,
+            h('div', { class: 'section-label', style: 'margin:16px 0 6px' }, '최근 들어간 수업 · 복습노트 보기'),
+            recent.map((x) => h('a', { class: 'home-lecture', href: '/j/' + x.code },
+              h('span', { class: 't' }, x.title || x.code),
+              icon('right', 16))))
+        : null,
       logoutLink('student'));
     setTimeout(() => input.focus(), 0);
     try {

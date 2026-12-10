@@ -10,8 +10,9 @@
   --primary: #a3162e;
   --primary-dark: #7d1023;
   --primary-weak: #fbeaed;
-  --radius: 10px;
-  --radius-sm: 7px;
+  --radius: 8px;
+  --radius-sm: 4px;
+  --primary-line: #efc2ca;
   --dsu-bar: linear-gradient(90deg, #a3162e 0%, #7d1023 100%);
 }
 
@@ -47,15 +48,5 @@ body.student { background: #efe8e9; }
 .s-top .pill.live { background: #fff; color: var(--ok); }
 .s-top .pill.ended { background: rgba(255, 255, 255, 0.9); color: var(--primary-dark); }
 
-/* 첫 화면: 캠퍼스 사진 위에 학교 색 */
-body.home { background: #2a0a12; }
-.home-bg {
-  background:
-    linear-gradient(105deg, rgba(46, 8, 17, 0.94) 0%, rgba(125, 16, 35, 0.82) 42%, rgba(163, 22, 46, 0.42) 100%),
-    url('/img/dongseo-main-campus.jpg') center / cover no-repeat;
-}
-.home-brand { color: #ffd3da; }
-.home-card { box-shadow: 0 20px 56px rgba(38, 6, 13, 0.45); }
-@media (max-width: 780px) {
-  .home-bg { background: linear-gradient(180deg, rgba(46, 8, 17, 0.88), rgba(125, 16, 35, 0.76)), url('/img/dongseo-main-campus.jpg') center / cover no-repeat; }
-}
+/* 첫 화면: 흰 바탕 로그인은 기본 스타일(app.css)을 그대로 쓴다. 위쪽 막대만 학교 색 선을 둔다 */
+.home-nav { border-top: 4px solid var(--primary); }

@@ -47,6 +47,17 @@
   let ACCOUNT = false;
   const tabIdentity = () => (ACCOUNT ? { account: true } : joinedAs || readIdentity(tab.get('ch_identity')));
   const sameIdentity = (x, y) => Boolean(x && y && x.studentNo === y.studentNo && x.name === y.name);
+  /** #10 첫 화면의 "최근 들어간 수업" 목록용. 입장 코드와 수업 이름만 남긴다 (학번·이름·기기 식별값은 넣지 않는다) */
+  function rememberRecent(lec) {
+    if (!lec || !/^[A-Z0-9]{4,8}$/.test(entryCode)) return;
+    try {
+      const title = courseLine(lec) + ' · ' + lectureLine(lec);
+      const old = JSON.parse(localStorage.getItem('ch_recent') || '[]');
+      const list = [{ code: entryCode, title }].concat((Array.isArray(old) ? old : []).filter((x) => x && x.code !== entryCode)).slice(0, 4);
+      localStorage.setItem('ch_recent', JSON.stringify(list));
+    } catch (e) { /* 기억하지 못해도 입장에는 지장이 없다 */ }
+  }
+
   function rememberJoin(identity) {
     joinedAs = { studentNo: identity.studentNo, name: identity.name };
     const value = JSON.stringify({ studentNo: identity.studentNo, name: identity.name, deviceId });
@@ -157,6 +168,7 @@
         st = await send();
       }
       if (!ACCOUNT) rememberJoin(identity);
+      rememberRecent(st.lecture);
       const first = !S.joined;
       S.joined = true;
       if (first) buildMain();
@@ -300,7 +312,16 @@
     if (c && !data.already) toast('나 포함 ' + c.count + '명이 같이 궁금해한 질문이에요.');
   }
 
-  const sendFeedback = (id, value) => act('fb:' + id, () => post('/clusters/' + id + '/feedback', { value }));
+  // #5 "아직 모르겠어요"를 누르면 새로 붙는 설명이 화면 아래에 생긴다. 그 답변의 아래쪽(버튼 줄)이 보이게 내려 준다.
+  const revealAnswer = (id) => requestAnimationFrame(() => {
+    const el = els.main && els.main.querySelector('[data-cid="' + id + '"] .fb');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+  const sendFeedback = async (id, value) => {
+    const data = await act('fb:' + id, () => post('/clusters/' + id + '/feedback', { value }));
+    if (data) revealAnswer(id);
+    return data;
+  };
 
   function requestSuggestions() {
     clearTimeout(suggestTimer);
@@ -391,6 +412,12 @@
   function feedbackRow(c) {
     const busy = S.busy.has('fb:' + c.id);
     const btn = (label, value, primary) => h('button', { class: 'btn sm' + (primary ? ' primary' : ''), disabled: busy, onclick: () => sendFeedback(c.id, value) }, label);
+    // #35 수업이 끝난 뒤(복습 모드)에는 표시 버튼 대신 남긴 표시만 보여 준다
+    if (!isLive()) {
+      if (c.feedback === 'understood') return h('div', { class: 'fb' }, h('span', { class: 'fb-state ok' }, icon('check', 15), '이해됐어요로 표시했어요'));
+      if (c.feedback === 'still') return h('div', { class: 'fb' }, h('span', { class: 'fb-state' }, '교수님께 전달한 질문이에요. 교수님이 답하면 여기에 표시돼요.'));
+      return null;
+    }
     if (!c.feedback) return h('div', { class: 'fb' }, btn('이해됐어요', 'understood'), btn('아직 모르겠어요', 'confused'));
     if (c.feedback === 'understood') return h('div', { class: 'fb' }, h('span', { class: 'fb-state ok' }, icon('check', 15), '이해됐어요로 표시했어요'));
     if (c.feedback === 'confused') {
@@ -412,7 +439,7 @@
         h('div', { class: 'answer-text' }, '강의자료에서 답을 찾지 못했어요. 이 질문은 익명으로 교수님께 전달했어요. 교수님이 답하면 여기에 표시돼요.'));
     }
     const a = c.answer;
-    const box = h('div', { class: 'answer' });
+    const box = h('div', { class: 'answer', 'data-cid': c.id });
     box.append(h('div', { class: 'answer-head' },
       a.engine === 'professor'
         ? h('span', { class: 'prof' }, icon('check', 13), ' 교수님이 확인한 답변')
@@ -432,7 +459,7 @@
     } else if (c.detail && !c.joined) {
       box.append(h('div', { class: 'fb' }, h('button', { class: 'btn ghost sm', onclick: () => { S.open.add(detailKey); render(); } }, '풀어 쓴 설명도 보기')));
     }
-    if (c.joined) box.append(feedbackRow(c));
+    if (c.joined) CH.add(box, [feedbackRow(c)]);
     return box;
   }
 
@@ -485,7 +512,11 @@
     const pool = onSlide.length ? onSlide : others;
     const top = pool.slice().sort((a, b) => b.count - a.count || b.createdAt - a.createdAt).slice(0, 3);
     if (top.length) {
-      out.push(h('div', { class: 'section-label' }, onSlide.length ? '이 슬라이드에서 많이 한 질문' : '지금 가장 많이 한 질문'));
+      // #7 "많이 한" 은 2명 이상이 같이 궁금해한 질문이 있을 때만 쓴다
+      const many = top[0].count > 1;
+      out.push(h('div', { class: 'section-label' }, onSlide.length
+        ? (many ? '이 슬라이드에서 많이 한 질문' : '이 슬라이드의 다른 학생 질문')
+        : (many ? '지금 많이 한 질문' : '다른 학생의 질문')));
       out.push(top.map((c) => questionCard(c, 'faq')));
     }
 
@@ -502,7 +533,8 @@
       if (!c) continue;
       const turn = h('div', { class: 'turn' });
       turn.append(h('div', { class: 'bubble me' }, entry.kind === 'join' ? h('span', { class: 'tag' }, '나도 궁금해요') : null, entry.text));
-      if (c.count > 1) turn.append(h('div', { class: 'sys-note' }, countText(c) + (entry.reused ? ' · 답변 재사용' : '')));
+      // #6 "답변 재사용" 은 내부 용어라 학생에게는 보이지 않는다
+      if (c.count > 1) turn.append(h('div', { class: 'sys-note' }, countText(c)));
       turn.append(answerBlock(c, 'me'));
       out.push(turn);
     }
@@ -603,6 +635,8 @@
   function growInput() {
     els.input.style.height = 'auto';
     els.input.style.height = Math.min(els.input.scrollHeight, 110) + 'px';
+    // #33 최대 높이를 넘을 때만 스크롤을 켠다 (평소에는 스크롤바가 보이지 않게)
+    els.input.style.overflowY = els.input.scrollHeight > 110 ? 'auto' : 'hidden';
     updateComposer();
   }
 
@@ -663,7 +697,8 @@
     } catch (err) {
       // 쿠키가 이미 없어도 첫 화면으로 간다
     }
-    location.href = '/?role=student';
+    // #23 다시 로그인하면 보던 수업으로 돌아오게 next 를 붙인다 (첫 화면은 /j/코드 꼴만 받는다)
+    location.href = '/?role=student&next=' + encodeURIComponent('/j/' + entryCode);
   }
 
   function buildMain() {
