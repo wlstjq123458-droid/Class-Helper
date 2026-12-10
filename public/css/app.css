@@ -372,7 +372,7 @@ body.home { --u: clamp(1px, min(100vw / 1414, 100vh / 704), 1.6px); min-height: 
 .home-tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
 .home-tabs button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* 탭을 바꿔도 아래 영역 높이가 바뀌지 않게 (#19) */
-#panel { display: flow-root; min-height: calc(var(--u) * 375.5); font-size: calc(var(--u) * 12); }
+#panel { display: flow-root; min-height: calc(var(--u) * 353.5); font-size: calc(var(--u) * 12); }
 .home-note { margin: calc(var(--u) * 10) 0 calc(var(--u) * 9.5); font-size: calc(var(--u) * 10.5) !important; line-height: calc(var(--u) * 16); }
 .home-form { display: flex; flex-direction: column; gap: calc(var(--u) * 7); }
 .home-form .field { gap: calc(var(--u) * 3.5); }
@@ -395,6 +395,11 @@ body.home { --u: clamp(1px, min(100vw / 1414, 100vh / 704), 1.6px); min-height: 
 .home-guest .btn svg { width: calc(var(--u) * 13); height: calc(var(--u) * 13); }
 .home-guest p { margin-top: calc(var(--u) * 4) !important; font-size: calc(var(--u) * 9.5); line-height: calc(var(--u) * 15); }
 .home-card-foot { margin-top: calc(var(--u) * 14); padding-top: calc(var(--u) * 10); border-top: 1px solid var(--line); font-size: calc(var(--u) * 9.5); line-height: calc(var(--u) * 15); color: var(--text-2); }
+/* 카드 오른쪽 아래의 소개 영상 링크 */
+.home-about { display: flex; justify-content: flex-end; margin-top: calc(var(--u) * 6); }
+.home-about a { display: inline-flex; align-items: center; gap: calc(var(--u) * 4); font-size: calc(var(--u) * 10.5); font-weight: 700; line-height: calc(var(--u) * 16); color: var(--primary); text-decoration: none; }
+.home-about a:hover { text-decoration: underline; }
+.home-about svg { width: calc(var(--u) * 13); height: calc(var(--u) * 13); flex: none; }
 .home-resume { display: flex; align-items: center; gap: calc(var(--u) * 8); flex-wrap: wrap; margin: calc(var(--u) * 10) 0 calc(var(--u) * 2); padding: calc(var(--u) * 8) calc(var(--u) * 10); border: 1px solid var(--ok); border-radius: calc(var(--u) * 6); background: var(--ok-weak); font-size: calc(var(--u) * 11.5); }
 .home-resume span { flex: 1; min-width: calc(var(--u) * 110); font-weight: 600; color: var(--ok); }
 .home-logout { display: block; margin: calc(var(--u) * 16) auto 0; padding: 0; border: 0; background: none; color: var(--text-2); font-size: calc(var(--u) * 12); text-decoration: underline; cursor: pointer; }
@@ -434,6 +439,9 @@ body.home { --u: clamp(1px, min(100vw / 1414, 100vh / 704), 1.6px); min-height: 
   .home-note, .home-guest p, .home-card-foot, .home-steps li { font-size: 12px !important; line-height: 1.55; }
   .home-form .field > span, .home-form .field > label { font-size: 12.5px !important; }
   .home-foot, .home-foot b { font-size: 11px; }
+  .home-about { margin-top: 8px; }
+  .home-about a { min-height: 36px; font-size: 13px; }
+  .home-about svg { width: 16px; height: 16px; }
   .home-form .input, .home-form .btn.primary { height: 46px; font-size: 14px; }
   .home-guest .btn { height: 44px; font-size: 14px; }
   .pw-toggle { height: 36px; }

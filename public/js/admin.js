@@ -22,12 +22,16 @@
     minPassword: 4,
     usage: null, // 토큰 사용량
     ui: null, // 화면(UI) 스타일 { theme, themes }
+    video: null, // 첫 화면 소개 영상 { custom, bytes, at, url, limitMb, storage }
   };
 
   /** 관리자 API 호출. 로그인이 풀렸으면 로그인 화면으로 돌아간다. */
   async function adminApi(path, options) {
     const init = { method: (options && options.method) || 'GET', headers: { 'X-Admin-Token': A.token } };
-    if (options && options.body !== undefined) {
+    if (options && options.raw) {
+      init.body = options.raw; // 파일을 그대로 보낸다
+      init.headers['Content-Type'] = 'application/octet-stream';
+    } else if (options && options.body !== undefined) {
       init.body = JSON.stringify(options.body);
       init.headers['Content-Type'] = 'application/json';
     }
@@ -511,6 +515,60 @@
     }
   }
 
+  // 첫 화면의 "Class Helper란?" 이 여는 소개 영상
+  async function uploadVideo(file) {
+    const v = A.video;
+    if (!v || A.videoBusy) return;
+    if (!file) return toast('올릴 mp4 파일을 먼저 골라 주세요.', 'error');
+    if (file.size > v.limitMb * 1024 * 1024) return toast('파일이 너무 커요. ' + v.limitMb + 'MB 까지 올릴 수 있어요.', 'error');
+    A.videoBusy = true;
+    render();
+    try {
+      A.video = await adminApi('/api/admin/video', { method: 'PUT', raw: file });
+      toast(A.video.kept === false ? '영상을 바꿨지만 DB 에 저장하지 못했어요. 다시 배포하면 기본 영상으로 돌아가요.' : '소개 영상을 바꿨어요.', A.video.kept === false ? 'error' : undefined);
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      A.videoBusy = false;
+      render();
+    }
+  }
+
+  async function resetVideo() {
+    if (A.videoBusy || !window.confirm('올린 영상을 지우고 기본 영상으로 되돌릴까요?')) return;
+    A.videoBusy = true;
+    render();
+    try {
+      A.video = await adminApi('/api/admin/video', { method: 'DELETE' });
+      toast('기본 영상으로 되돌렸어요.');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      A.videoBusy = false;
+      render();
+    }
+  }
+
+  function videoSection() {
+    const v = A.video;
+    if (!v) return [];
+    const input = h('input', { type: 'file', accept: 'video/mp4,.mp4', class: 'input', style: 'max-width:340px', 'aria-label': '소개 영상 파일 (mp4)', disabled: A.videoBusy });
+    return [
+      h('h2', { style: 'margin:22px 0 8px' }, '첫 화면 소개 영상'),
+      h('div', { class: 'card' },
+        h('p', { class: 'small' }, A.videoBusy ? '처리하는 중이에요…'
+          : v.custom ? '올린 영상을 쓰고 있어요 · ' + (v.bytes / 1048576).toFixed(1) + 'MB · ' + timeText(v.at)
+            : '기본 영상을 쓰고 있어요.'),
+        h('div', { class: 'row wrap', style: 'gap:8px;margin-top:10px' },
+          input,
+          h('button', { type: 'button', class: 'btn primary sm', disabled: A.videoBusy, onclick: () => uploadVideo(input.files[0]) }, '올리기'),
+          h('a', { class: 'btn sm', href: v.url, target: '_blank', rel: 'noopener' }, '지금 영상 보기'),
+          v.custom ? h('button', { type: 'button', class: 'btn sm', disabled: A.videoBusy, onclick: resetVideo }, '기본 영상으로 되돌리기') : null),
+        v.custom && v.storage !== 'db' ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '지금은 서버의 파일에만 저장돼요. 다시 배포해서 파일이 지워지면 기본 영상으로 돌아가요.') : null,
+        h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '첫 화면 로그인 카드의 "Class Helper란?" 을 누르면 이 영상이 열려요. mp4 파일을 ' + v.limitMb + 'MB 까지 올릴 수 있어요. 로그인하지 않은 사람도 볼 수 있으니 실제 학생 정보나 비밀번호가 보이는 영상은 올리지 마세요.')),
+    ];
+  }
+
   function uiSection() {
     const u = A.ui;
     if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
@@ -527,12 +585,14 @@
             h('span', { class: 'd' }, t.note));
         })),
         h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '고른 스타일은 첫 화면, 학생 화면, 교수 화면, 관리자 화면에 모두 적용돼요. 기본 화면은 지워지지 않으니 언제든 다시 고를 수 있어요. 이미 열려 있는 화면은 새로 고치면 바뀌어요.')),
+      ...videoSection(),
     ];
   }
 
   async function loadUi() {
     try {
       A.ui = await adminApi('/api/admin/theme');
+      A.video = await adminApi('/api/admin/video');
       render();
     } catch (err) {
       if (A.token) toast(err.message, 'error');

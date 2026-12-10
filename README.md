@@ -54,7 +54,7 @@ node server.js
 
 첫 화면의 배경 사진은 동서대학교 캠퍼스 사진(© 동서대학교, 사용 허락을 받음)이고, 가로 1920px로 줄이고 밝기를 조금 올렸습니다. 파일은 `public/img/dsu-campus-spring.jpg` 입니다. 예전 배경 `public/img/dongseo-main-campus.jpg` ([Dongseo University Main Campus](https://commons.wikimedia.org/wiki/File:Dongseo_University_Main_Campus.jpg), © Dongseo University, CC BY-SA 3.0)는 지금 화면에서 쓰지 않습니다.
 
-시연 영상(2분)은 `public/demo/class-helper-demo.mp4` 이고, 배포 주소 뒤에 `/demo/class-helper-demo.mp4` 를 붙이면 열립니다. 임시 서버에서 가상 계정과 모의 엔진으로 찍었습니다.
+시연 영상(2분)은 `public/demo/class-helper-demo.mp4` 이고, 배포 주소 뒤에 `/demo/class-helper-demo.mp4` 를 붙이거나 첫 화면 로그인 카드의 **Class Helper란?** 을 누르면 열립니다. 임시 서버에서 가상 계정과 모의 엔진으로 찍었습니다. 관리자 화면의 **화면(UI)** 탭에서 다른 mp4(50MB까지)를 올리면 같은 주소로 그 영상이 나가고, 기본 영상으로 되돌릴 수도 있습니다. 올린 영상은 `DATABASE_URL` 이 있으면 DB에도 저장됩니다.
 
 ## 강의와 강의자료
 

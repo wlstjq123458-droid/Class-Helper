@@ -37,6 +37,8 @@ const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, ''); // 학교
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const JSON_LIMIT = 3 * 1024 * 1024;
 const PDF_LIMIT = 40 * 1024 * 1024;
+const VIDEO_LIMIT_MB = 50;
+const INTRO_URL = '/demo/class-helper-demo.mp4'; // 첫 화면의 "Class Helper란?" 이 여는 소개 영상
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -644,6 +646,35 @@ route('GET', /^\/api\/admin\/theme$/, ({ req }) => {
   return themeInfo();
 });
 
+// 첫 화면의 소개 영상 (관리자만 바꾼다). 올린 영상이 없으면 저장소에 든 기본 영상(public/demo)을 보여 준다.
+// 영상은 로그인 없이 누구나 보는 주소로 나간다.
+const videoInfo = () => {
+  const v = store.introVideo();
+  return { custom: Boolean(v), bytes: v ? v.bytes : null, at: v ? v.at : null, url: INTRO_URL, limitMb: VIDEO_LIMIT_MB, storage: store.storageInfo().kind };
+};
+
+route('GET', /^\/api\/admin\/video$/, ({ req }) => {
+  adminOr401(req);
+  return videoInfo();
+});
+
+route('PUT', /^\/api\/admin\/video$/, async ({ req }) => {
+  adminOr401(req);
+  const buf = await readBody(req, VIDEO_LIMIT_MB * 1024 * 1024);
+  // mp4 는 앞머리 5~8번째 글자가 ftyp 이다
+  if (buf.length < 12 || buf.subarray(4, 8).toString('latin1') !== 'ftyp') throw httpError(400, 'mp4 영상 파일이 아니에요.');
+  const kept = await store.saveIntroVideo(buf);
+  logger.log('admin.video', { bytes: buf.length });
+  return { ...videoInfo(), kept };
+});
+
+route('DELETE', /^\/api\/admin\/video$/, ({ req }) => {
+  adminOr401(req);
+  store.deleteIntroVideo();
+  logger.log('admin.video', { bytes: 0 });
+  return videoInfo();
+});
+
 // 화면 스타일 바꾸기 (관리자만). 모든 사람의 화면에 적용되고, 열려 있는 화면은 새로 고치면 바뀐다.
 route('PUT', /^\/api\/admin\/theme$/, async ({ req }) => {
   adminOr401(req);
@@ -744,7 +775,7 @@ function sendFile(res, file, headOnly, range) {
     const video = type.startsWith('video/');
     const headers = {
       'Content-Type': type,
-      'Cache-Control': video ? 'public, max-age=3600' : 'no-store', // 시연 중 예전 화면이 캐시에 남지 않게 (영상은 커서 한 시간 둔다)
+      'Cache-Control': video ? 'no-cache' : 'no-store', // 시연 중 예전 화면이 캐시에 남지 않게 (영상도 관리자가 바꾸면 바로 바뀌어야 한다)
     };
     if (video) headers['Accept-Ranges'] = 'bytes';
     const part = video ? /^bytes=(\d*)-(\d*)$/.exec(String(range || '').trim()) : null;
@@ -788,6 +819,9 @@ function serveStatic(pathname, req, res) {
     if (professor.isGuest(req) && !guestLecture(lecture)) return sendJson(res, 403, { message: guestDenied().message });
     return sendFile(res, store.pdfPath(lecture.code), headOnly);
   }
+
+  // 관리자가 소개 영상을 올렸으면 같은 주소로 그 영상을 내려 준다
+  if (pathname === INTRO_URL && store.introVideo()) return sendFile(res, store.introVideoPath(), headOnly, req.headers.range);
 
   const file = path.normalize(path.join(PUBLIC_DIR, pathname));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return sendJson(res, 403, { message: '접근할 수 없어요.' });
