@@ -81,8 +81,85 @@
     return add(el, children);
   }
 
+  /* ── 게스트 로그인: Class Helper 창이 모두 닫히면 로그아웃 ──
+   * 게스트 쿠키는 브라우저를 닫으면 지워지게 내려 주지만, "이전 탭 이어서 열기"나 백그라운드 실행처럼
+   * 브라우저가 쿠키를 살려 두는 경우가 있고, 다른 창이 남아 있으면 브라우저가 닫힌 것도 아니다.
+   * 그래서 열려 있는 Class Helper 창(탭)을 여기서 직접 센다. 창이 하나도 없다가 다시 열렸으면
+   * 남아 있는 게스트 로그인을 끊고 시작한다. 계정으로 한 로그인은 건드리지 않는다.
+   * 브라우저에 적어 두는 것은 임의의 창 번호와 시각뿐이다.
+   */
+  const guestGate = (function () {
+    const BEAT_MS = 2000; // 열려 있는 창이 "나 있어요" 하고 적는 간격
+    const ALIVE_MS = 150000; // 이 안에 적은 창은 열려 있는 것으로 본다 (가려진 탭은 1분에 한 번만 적는다)
+    const OWN_MS = 30 * 60000; // 휴대폰이 화면을 내렸다 다시 올린 같은 탭으로 보는 시간
+    const QUICK_MS = 30000; // 같은 탭의 새로고침·화면 이동으로 보는 시간
+    const GRACE_MS = 4000; // 마지막 창을 닫고 이 안에 다시 열면 이어서 쓰는 것으로 본다
+    const KEY = 'ch_tab:';
+    let closed = false;
+    try {
+      const now = Date.now();
+      let id = sessionStorage.getItem('ch_tab');
+      const sameTab = Boolean(id);
+      if (!id) {
+        id = randomId(10);
+        sessionStorage.setItem('ch_tab', id);
+      }
+      const stamps = () => {
+        const out = {};
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.indexOf(KEY) === 0) out[k.slice(KEY.length)] = Number(localStorage.getItem(k)) || 0;
+        }
+        return out;
+      };
+      const tabs = stamps();
+      const leftAt = Number(sessionStorage.getItem('ch_leave')) || 0;
+      const emptyAt = Number(localStorage.getItem('ch_tabs_empty')) || 0;
+      const others = Object.keys(tabs).some((k) => k !== id && now - tabs[k] < ALIVE_MS);
+      const mine = Boolean(tabs[id]) && now - tabs[id] < OWN_MS;
+      const quick = sameTab && leftAt > 0 && now - leftAt < QUICK_MS;
+      if (!others && !mine && !quick) closed = emptyAt ? now - emptyAt > GRACE_MS : true;
+
+      const beat = () => {
+        try {
+          const t = Date.now();
+          const all = stamps();
+          for (const k of Object.keys(all)) if (k !== id && t - all[k] > OWN_MS) localStorage.removeItem(KEY + k); // 오래된 흔적 치우기
+          localStorage.setItem(KEY + id, String(t));
+          localStorage.removeItem('ch_tabs_empty');
+        } catch (e) { /* 저장을 막아 둔 브라우저 */ }
+      };
+      beat();
+      setInterval(beat, BEAT_MS);
+      window.addEventListener('pageshow', (e) => { if (e.persisted) beat(); });
+      window.addEventListener('pagehide', () => {
+        try {
+          const t = Date.now();
+          localStorage.removeItem(KEY + id);
+          sessionStorage.setItem('ch_leave', String(t));
+          const all = stamps();
+          if (!Object.keys(all).some((k) => t - all[k] < ALIVE_MS)) localStorage.setItem('ch_tabs_empty', String(t));
+        } catch (e) { /* 저장을 막아 둔 브라우저 */ }
+      });
+      // 다른 창이 게스트 로그인을 끊었으면, 함께 막 열린 창(이전 탭 이어서 열기)도 다시 그린다
+      window.addEventListener('storage', (e) => { if (e.key === 'ch_guest_out' && e.newValue && Date.now() - now < 15000) location.reload(); });
+    } catch (e) {
+      closed = false; // 저장을 쓸 수 없으면 창을 세지 못한다. 쿠키가 지워지는 것에만 맡긴다.
+    }
+    const ready = closed ? (async () => {
+      try {
+        const info = await fetch('/api/info', { cache: 'no-store' }).then((r) => r.json());
+        const roles = ['professor', 'student'].filter((r) => info[r] && info[r].guest);
+        for (const r of roles) await fetch('/api/' + r + '/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (roles.length) localStorage.setItem('ch_guest_out', String(Date.now()));
+      } catch (e) { /* 확인하지 못하면 그대로 둔다 */ }
+    })() : Promise.resolve();
+    return { ready };
+  }());
+
   /** 서버 API 호출. 실패하면 서버가 준 한국어 메시지로 Error 를 던집니다. */
   async function api(path, options) {
+    await guestGate.ready; // 창이 모두 닫혔다 다시 열렸으면, 남은 게스트 로그인을 끊은 뒤에 시작한다
     const { method = 'GET', body, raw, contentType } = options || {};
     const init = { method, headers: {} };
     if (raw) {

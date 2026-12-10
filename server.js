@@ -14,6 +14,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 // .env 파일이 있으면 읽는다 (lib/ai.js 가 환경 변수를 읽기 전에 실행되어야 한다)
 try {
@@ -109,10 +110,25 @@ function lectureOr404(code) {
   return lecture;
 }
 
-function cleanDeviceId(value) {
+/**
+ * 학생을 가리는 값.
+ *   계정으로 로그인한 학생: 계정에서 만든 값. 어느 기기에서 들어와도 같은 학생이라 질문과 복습노트가 계정을 따라가고,
+ *                           같은 기기에서 다른 계정으로 들어오면 다른 학생이다.
+ *   게스트, 학생 로그인이 없는 서버, 교수의 학생 화면 미리보기: 화면이 보낸 기기 식별값 그대로.
+ * 계정에서 만든 값은 서버의 서명 키로 만들고 화면에 내려 주지 않는다. 화면이 같은 꼴(acct_…)의 값을 보내면 받지 않는다.
+ */
+const ACCOUNT_KEY = /^acct_/;
+const DEVICE_ID = /^[A-Za-z0-9_-]{8,80}$/;
+function studentKey(req, deviceId) {
+  const account = req && student.enabled() ? student.accountOf(req) : null;
+  if (!account || account.source === 'guest') return deviceId;
+  return 'acct_' + crypto.createHmac('sha256', store.sessionSecret()).update('student-key|' + account.id + '|' + account.name).digest('hex').slice(0, 40);
+}
+
+function cleanDeviceId(value, req) {
   const id = String(value || '');
-  if (!/^[A-Za-z0-9_-]{8,80}$/.test(id)) throw httpError(400, '기기 식별값이 올바르지 않아요. 페이지를 새로 고쳐 주세요.');
-  return id;
+  if (!DEVICE_ID.test(id) || ACCOUNT_KEY.test(id)) throw httpError(400, '기기 식별값이 올바르지 않아요. 페이지를 새로 고쳐 주세요.');
+  return studentKey(req, id);
 }
 
 /**
@@ -130,8 +146,8 @@ function joinGate(lecture, deviceId, pass) {
   return classroom.checkPass(lecture, pass);
 }
 
-function studentOr401(lecture, deviceId) {
-  const student = classroom.findStudent(lecture, cleanDeviceId(deviceId));
+function studentOr401(lecture, deviceId, req) {
+  const student = classroom.findStudent(lecture, cleanDeviceId(deviceId, req));
   if (!classroom.hasIdentity(student)) throw httpError(401, '먼저 학번과 이름을 입력하고 수업에 입장해 주세요.');
   if (!classroom.admitted(lecture, student)) throw httpError(401, '새 수업이 시작됐어요. 교수님 화면에 떠 있는 이번 수업의 QR 코드로 다시 입장해 주세요.');
   classroom.markPresent(lecture, student);
@@ -170,6 +186,11 @@ const setupCheck = () => envcheck.check(process.env, {
   STUDENT_ID: student.idProblem(),
 });
 
+const professorName = (req) => {
+  const account = professor.enabled() ? professor.accountOf(req) : null;
+  return account && account.source !== 'guest' ? account.name : null;
+};
+
 route('GET', /^\/api\/info$/, ({ req }) => ({
   setup: setupCheck(),
   publicUrl: PUBLIC_URL || null,
@@ -183,7 +204,8 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   adminEnabled: admin.enabled(),
   theme: currentTheme().id,
   // open: 교수 계정이 없을 때 이 요청이 로그인 없이 교수 화면을 쓸 수 있는지 (서버를 켠 PC 에서만 그렇다)
-  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req), guestEnabled: professor.guestEnabled(), guest: professor.isGuest(req) },
+  // name: 로그인한 교수 계정의 이름. 그 교수의 화면에 "누구로 들어와 있는지" 보여 주는 데 쓴다 (학생의 학번·이름은 내려 주지 않는다)
+  professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req), guestEnabled: professor.guestEnabled(), guest: professor.isGuest(req), name: professorName(req) },
   // loggedIn 은 그 역할로 직접 로그인했는지만 본다. (교수 로그인으로 학생 화면을 열어 볼 수는 있어도, 학생으로 로그인한 것은 아니다)
   student: { loginEnabled: student.enabled(), loggedIn: student.signedIn(req), guestEnabled: student.guestEnabled(), guest: student.isGuest(req) },
   eclass: { ...eclass.status(), local: fromThisPc(req) },
@@ -245,13 +267,13 @@ function courseOr404(code) {
   return course;
 }
 
-// 게스트 교수에게는 샘플 강의와 게스트가 만든 강의만 보여 준다
-route('GET', /^\/api\/courses$/, ({ guest }) => ({
+// 교수 계정에게는 샘플 강의와 그 계정이 만든 강의만, 게스트에게는 샘플 강의와 게스트가 만든 강의만 보여 준다
+route('GET', /^\/api\/courses$/, ({ guest, viewer }) => ({
   guest: Boolean(guest),
-  courses: store.listCourses().filter((c) => !guest || guestCourse(c)).map(classroom.courseSummary),
+  courses: store.listCourses().filter((c) => canSeeCourse(viewer, c)).map(classroom.courseSummary),
 }));
 
-route('POST', /^\/api\/courses$/, async ({ req, guest }) => {
+route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
   const body = await readJson(req);
   if (guest && store.listCourses().filter((c) => c.owner === 'guest').length >= GUEST_MAX_COURSES) {
     throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
@@ -259,11 +281,12 @@ route('POST', /^\/api\/courses$/, async ({ req, guest }) => {
   const courseName = String(body.courseName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
   const section = String(body.section || '').replace(/\s+/g, ' ').trim().slice(0, 20);
   if (!courseName) throw httpError(400, '과목명을 적어 주세요.');
-  if (store.listCourses().some((c) => c.courseName === courseName && (c.section || '') === section)) {
+  // 같은 이름은 이 사람에게 보이는 강의 안에서만 막는다 (다른 계정의 강의가 있는지는 알려 주지 않는다)
+  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && c.courseName === courseName && (c.section || '') === section)) {
     throw httpError(409, '같은 과목·분반의 강의가 이미 있어요. 그 강의에 자료를 추가해 주세요.');
   }
   const course = store.createCourse({ courseName, section });
-  if (guest) markGuestOwned(course);
+  setOwner(course, viewer);
   logger.log('course.create', { course: course.code, courseName, section, guest: Boolean(guest) });
   return { course: classroom.courseSummary(course) };
 });
@@ -278,9 +301,10 @@ route('DELETE', new RegExp(`^/api/courses/${CODE}$`), ({ params }) => {
 });
 
 // 학생이 입장 코드(강의 코드 또는 강의자료 코드)로 들어왔을 때 보여 줄 강의자료
-route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params, query }) => {
+route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ req, params, query }) => {
   // deviceId 는 "이 기기가 입장했던 자료"를 고르고, 지금 들어갈 수 있는지 미리 알려 주는 데만 쓴다 (없어도 된다)
-  const deviceId = /^[A-Za-z0-9_-]{8,80}$/.test(query.get('deviceId') || '') ? query.get('deviceId') : null;
+  const sent = query.get('deviceId') || '';
+  const deviceId = DEVICE_ID.test(sent) && !ACCOUNT_KEY.test(sent) ? studentKey(req, sent) : null;
   const result = classroom.enter(params[0], deviceId);
   if (!result.ok) throw httpError(result.status, result.message);
   const lecture = store.getLecture(result.lectureCode);
@@ -291,29 +315,29 @@ route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params, query }) => {
 });
 
 // 이 강의(과목·분반)의 이번 수업 QR·입장 코드 (교수만). 수업 중이 아니면 pass 가 null 이다.
-route('GET', new RegExp(`^/api/courses/${CODE}/pass$`), ({ params, guest }) => {
+route('GET', new RegExp(`^/api/courses/${CODE}/pass$`), ({ params, viewer }) => {
   const course = store.getCourse(params[0]);
   if (!course) throw httpError(404, '강의를 찾을 수 없어요.');
-  if (guest && !guestCourse(course)) throw guestDenied();
+  if (!canSeeCourse(viewer, course)) throw ownerDenied(viewer);
   return { pass: classroom.coursePass(course) };
 });
 
 // 강의자료 목록 / 등록 / 삭제
 route('GET', /^\/api\/lectures$/, () => ({ lectures: store.listLectures().map(classroom.lectureSummary) }));
 
-route('POST', /^\/api\/lectures$/, async ({ req, guest }) => {
+route('POST', /^\/api\/lectures$/, async ({ req, guest, viewer }) => {
   const body = await readJson(req);
   const course = store.getCourse(body.courseCode);
   if (!course) throw httpError(400, '강의자료를 넣을 강의를 찾을 수 없어요. 화면을 새로 고쳐 주세요.');
+  if (!canSeeCourse(viewer, course)) throw ownerDenied(viewer);
   if (guest) {
-    if (!guestCourse(course)) throw guestDenied();
     if (store.listLectures().filter((l) => l.owner === 'guest').length >= GUEST_MAX_FILES) {
       throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
     }
   }
   const made = classroom.createLectureFromPages(course, body);
   if (!made.ok) throw httpError(400, made.message);
-  if (guest) markGuestOwned(made.lecture);
+  setOwner(made.lecture, viewer);
   logger.log('lecture.create', {
     lecture: made.lecture.code,
     course: course.code,
@@ -364,9 +388,9 @@ route('PUT', api('/slides'), async ({ req, params }) => {
 });
 
 // 학생
-route('GET', api('/state'), ({ params, query }) => {
+route('GET', api('/state'), ({ req, params, query }) => {
   const lecture = lectureOr404(params[0]);
-  const deviceId = query.get('deviceId') ? cleanDeviceId(query.get('deviceId')) : null;
+  const deviceId = query.get('deviceId') ? cleanDeviceId(query.get('deviceId'), req) : null;
   const student = deviceId ? classroom.findStudent(lecture, deviceId) : null;
   // 학생 화면이 2초마다 여기를 부른다. 그때마다 "지금 들어와 있음"으로 표시해서 입장 인원을 센다.
   // hidden=1 은 화면이 가려진 탭이라는 뜻이다. 그런 탭은 확인이 드물게 오므로 더 오래 기다려 준다.
@@ -378,7 +402,7 @@ route('GET', api('/state'), ({ params, query }) => {
 route('POST', api('/leave'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  classroom.markLeft(lecture, classroom.findStudent(lecture, cleanDeviceId(body.deviceId)));
+  classroom.markLeft(lecture, classroom.findStudent(lecture, cleanDeviceId(body.deviceId, req)));
   return { ok: true };
 });
 
@@ -394,7 +418,7 @@ route('POST', api('/join'), async ({ req, params }) => {
     who = classroom.validateIdentity(body.studentNo, body.name);
     if (!who.ok) throw httpError(400, who.message);
   }
-  const deviceId = cleanDeviceId(body.deviceId);
+  const deviceId = cleanDeviceId(body.deviceId, req);
   // 한 번 입장한 기기의 학번·이름은 바꿀 수 없다. 질문을 올린 뒤 이름을 바꿔 작성자 확인을 피하는 것을 막고,
   // 한 기기를 여러 사람이 쓸 때 앞 사람의 기록이 뒤 사람 이름으로 바뀌지 않게 한다. (학생 화면은 새 기기 식별값으로 다시 입장한다)
   const before = classroom.findStudent(lecture, deviceId);
@@ -426,7 +450,7 @@ route('POST', api('/suggest'), async ({ req, params }) => {
 route('POST', api('/questions'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const student = studentOr401(lecture, body.deviceId);
+  const student = studentOr401(lecture, body.deviceId, req);
   const result = await classroom.ask(lecture, student, body.text);
   return { ...result, state: classroom.studentState(lecture, student) };
 });
@@ -434,7 +458,7 @@ route('POST', api('/questions'), async ({ req, params }) => {
 route('POST', api('/clusters/(q\\d+)/join'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const student = studentOr401(lecture, body.deviceId);
+  const student = studentOr401(lecture, body.deviceId, req);
   const result = classroom.joinCluster(lecture, student, params[1]);
   if (result.result === 'error') throw httpError(404, result.message);
   if (result.result === 'blocked') throw httpError(409, result.message);
@@ -445,16 +469,16 @@ route('POST', api('/clusters/(q\\d+)/join'), async ({ req, params }) => {
 route('POST', api('/clusters/(q\\d+)/feedback'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const student = studentOr401(lecture, body.deviceId);
+  const student = studentOr401(lecture, body.deviceId, req);
   const result = await classroom.feedback(lecture, student, params[1], body.value);
   if (!result.ok) throw httpError(400, result.message);
   logger.log('feedback', { lecture: lecture.code, student: student.id, cluster: params[1], value: result.state });
   return { ...result, state: classroom.studentState(lecture, student) };
 });
 
-route('GET', api('/note'), async ({ params, query }) => {
+route('GET', api('/note'), async ({ req, params, query }) => {
   const lecture = lectureOr404(params[0]);
-  const student = studentOr401(lecture, query.get('deviceId'));
+  const student = studentOr401(lecture, query.get('deviceId'), req);
   return classroom.buildNote(lecture, student);
 });
 
@@ -511,42 +535,63 @@ route('POST', api('/quizzes/(z\\d+)'), async ({ req, params }) => {
 route('POST', api('/quizzes/(z\\d+)/answer'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const student = studentOr401(lecture, body.deviceId);
+  const student = studentOr401(lecture, body.deviceId, req);
   const result = classroom.answerQuiz(lecture, student, params[1], body.choice);
   if (!result.ok) throw httpError(result.status, result.message);
   return classroom.studentState(lecture, student);
 });
 
-// 게스트 교수가 할 수 있는 일
-//   볼 수 있는 강의    : 샘플 강의, 게스트가 만든 강의 (계정으로 로그인한 교수가 만든 강의는 보이지 않는다)
+// 강의의 주인 (course.owner, lecture.owner)
+//   'guest'       : 게스트가 만든 것
+//   'acct:아이디' : 관리자가 추가한 교수 계정이 만든 것
+//   'env'         : 기본 계정(.env)이 만든 것. 주인 표시가 없는 예전 강의도 기본 계정의 것으로 본다.
+// 교수 계정은 샘플 강의와 자기가 만든 강의만 보고 다룬다. 게스트도 마찬가지다(샘플 + 게스트가 만든 강의).
+//   볼 수 있는 강의    : 샘플 강의, 자기 강의
 //   수업 진행·답변     : 위 강의의 자료
-//   자료 고치기·지우기 : 게스트가 올린 자료만 (샘플 자료는 그대로 둔다)
-//   e-Class 불러오기   : 못 한다
-// 링크만 아는 사람이 들어와 계정 교수의 수업을 끝내거나 자료를 지우지 못하게 하려는 것이다.
+//   자료 고치기·지우기 : 자기가 올린 자료와 자기 강의의 자료만 (샘플 자료는 기본 계정만 고친다)
+//   e-Class 불러오기   : 게스트는 못 한다
+// 링크만 아는 사람이나 다른 계정이 들어와 남의 수업을 끝내거나 자료를 지우지 못하게 하려는 것이다.
+// 기본 계정이 없는 서버에서는 'env' 강의를 모든 교수 계정이 함께 본다 (강의가 주인 없이 남지 않게).
+// 교수 계정이 하나도 없는 서버(교수 화면이 서버를 켠 PC 에서만 열린다)는 viewer 가 null 이고 모든 강의를 다룬다.
 const GUEST_MAX_COURSES = 10;
 const GUEST_MAX_FILES = 20;
-const guestCourse = (course) => Boolean(course && (course.sample || course.owner === 'guest'));
-const guestLecture = (lecture) => Boolean(lecture && (lecture.owner === 'guest' || guestCourse(store.getCourse(lecture.courseCode))));
-const guestOwnsLecture = (lecture) => Boolean(lecture && (lecture.owner === 'guest' || (store.getCourse(lecture.courseCode) || {}).owner === 'guest'));
+function viewerOf(req) {
+  const account = professor.enabled() ? professor.accountOf(req) : null;
+  if (!account) return null;
+  return account.source === 'guest' ? 'guest' : account.source === 'env' ? 'env' : 'acct:' + account.id;
+}
+const hasEnvProfessor = () => professor.list().some((a) => a.source === 'env');
+const mine = (viewer, item) => {
+  if (!viewer) return true;
+  const owner = (item && item.owner) || 'env';
+  return owner === viewer || (owner === 'env' && viewer !== 'guest' && !hasEnvProfessor());
+};
+const canSeeCourse = (viewer, course) => Boolean(course && (course.sample || mine(viewer, course)));
+const canSeeLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner && mine(viewer, lecture)) || canSeeCourse(viewer, store.getCourse(lecture.courseCode))));
+const ownsLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner ? mine(viewer, lecture) : mine(viewer, store.getCourse(lecture.courseCode)))));
 const guestDenied = () => httpError(403, '게스트는 샘플 강의와 게스트가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
-function markGuestOwned(item) {
-  item.owner = 'guest';
+const ownerDenied = (viewer) => (viewer === 'guest' ? guestDenied() : httpError(403, '이 계정으로 만든 강의와 샘플 강의만 다룰 수 있어요.'));
+function setOwner(item, viewer) {
+  if (!viewer) return;
+  item.owner = viewer;
   store.save();
 }
-/** 게스트 교수의 요청이 허용 범위 안인지 본다. 범위 밖이면 403. (강의 만들기·자료 올리기는 각 처리 함수에서 본다) */
-function guestGuard(method, pathname) {
-  if (pathname.startsWith('/api/eclass/')) throw httpError(403, '게스트는 e-Class 불러오기를 쓸 수 없어요.');
+/** 교수(계정·게스트)의 요청이 허용 범위 안인지 본다. 범위 밖이면 403. (강의 만들기·자료 올리기는 각 처리 함수에서 본다) */
+function ownerGuard(viewer, method, pathname) {
+  if (!viewer) return;
+  if (viewer === 'guest' && pathname.startsWith('/api/eclass/')) throw httpError(403, '게스트는 e-Class 불러오기를 쓸 수 없어요.');
   const course = pathname.match(/^\/api\/courses\/([^/]+)$/);
   if (course && method === 'DELETE') {
     const found = store.getCourse(course[1]);
-    if (found && found.owner !== 'guest') throw guestDenied();
+    if (found && !found.sample && !mine(viewer, found)) throw ownerDenied(viewer); // 샘플 강의는 처리 함수가 "삭제할 수 없어요"로 답한다
+    if (found && found.sample && viewer === 'guest') throw guestDenied();
   }
   const lecture = pathname.match(/^\/api\/lectures\/([^/]+)(\/|$)/);
   if (lecture) {
     const found = store.getLecture(lecture[1]);
     if (!found) return; // 없는 자료는 처리 함수가 404 로 답한다
     const changesFile = method === 'DELETE' || method === 'PUT'; // 자료 지우기, PDF·슬라이드 바꾸기
-    if (changesFile ? !guestOwnsLecture(found) : !guestLecture(found)) throw guestDenied();
+    if (changesFile ? !ownsLecture(viewer, found) : !canSeeLecture(viewer, found)) throw ownerDenied(viewer);
   }
 }
 
@@ -915,7 +960,8 @@ function serveStatic(pathname, req, res) {
     if (!professorAllowed(req)) return sendJson(res, 401, { message: '교수 화면에서만 열 수 있어요.', login: 'professor' });
     const lecture = store.getLecture(pdf[1]);
     if (!lecture || !lecture.hasPdf) return sendJson(res, 404, { message: 'PDF가 없어요.' });
-    if (professor.isGuest(req) && !guestLecture(lecture)) return sendJson(res, 403, { message: guestDenied().message });
+    const viewer = viewerOf(req);
+    if (!canSeeLecture(viewer, lecture)) return sendJson(res, 403, { message: ownerDenied(viewer).message });
     return sendFile(res, store.pdfPath(lecture.code), headOnly);
   }
 
@@ -948,17 +994,18 @@ const server = http.createServer(async (req, res) => {
       throw httpError(400, '주소가 올바르지 않아요.');
     }
     logRemote(req, pathname);
-    let guest = false;
+    let viewer = null; // 교수 API 를 부른 사람: 'guest' | 'env' | 'acct:아이디' | null(교수 계정이 없는 서버)
     if (PROFESSOR_ONLY.some(([method, pattern]) => method === req.method && pattern.test(pathname))) {
       professorOr401(req);
-      guest = professor.isGuest(req);
-      if (guest) guestGuard(req.method, pathname);
+      viewer = viewerOf(req);
+      ownerGuard(viewer, req.method, pathname);
     }
+    const guest = viewer === 'guest';
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = pathname.match(r.pattern);
       if (!m) continue;
-      const result = await r.handler({ req, res, params: m.slice(1), query: url.searchParams, guest });
+      const result = await r.handler({ req, res, params: m.slice(1), query: url.searchParams, guest, viewer });
       if (!res.writableEnded) sendJson(res, 200, result === undefined ? { ok: true } : result);
       return;
     }

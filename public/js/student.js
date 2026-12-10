@@ -640,17 +640,22 @@
     return out;
   }
 
+  const SHARED = 3; // "모두의 질문"에 나오는 기준: 같은 질문으로 묶인 학생 수
+
   function renderAll() {
     const st = S.state;
     const cur = st.session.currentSlide;
     const scopeBtn = (value, label) => h('button', { class: 'chip' + (S.scope === value ? ' on' : ''), onclick: () => { S.scope = value; render(); } }, label);
+    // 질문을 모두 모아 두는 곳이 아니다. 비슷한 질문이 묶여 SHARED 명 이상이 함께 궁금해한 것만 보여 준다.
     const list = st.clusters
+      .filter((c) => c.count >= SHARED)
       .filter((c) => S.scope === 'all' || !isLive() || c.slideNo === cur)
       .sort((a, b) => b.count - a.count || b.createdAt - a.createdAt);
     const out = [];
     if (isLive()) out.push(h('div', { class: 'row' }, scopeBtn('slide', '현재 슬라이드 p.' + cur), scopeBtn('all', '전체')));
     if (!list.length) {
-      out.push(h('div', { class: 'empty' }, h('b', null, '아직 질문이 없어요'), S.scope === 'slide' && isLive() ? '이 슬라이드에서는 아직 아무도 질문하지 않았어요.' : '첫 질문을 남겨 보세요.'));
+      out.push(h('div', { class: 'empty' }, h('b', null, '아직 여러 명이 함께 궁금해한 질문이 없어요'),
+        (S.scope === 'slide' && isLive() ? '이 슬라이드에서 ' : '') + '비슷한 질문이 ' + SHARED + '명 이상 모이면 여기에 나타나요.'));
     } else {
       out.push(list.map((c) => questionCard(c, 'all')));
     }

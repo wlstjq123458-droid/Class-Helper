@@ -17,7 +17,7 @@
     slides: [],
     tab: 'present',
     openQ: null, // 펼친 질문
-    filter: 'confused', // 실시간 질문에 보일 범위: confused(아직 모르겠어요를 누른 질문) | nosource | all
+    filter: 'noanswer', // 실시간 질문에 보일 범위: noanswer(AI가 답변 못한 질문) | confused(이해가 잘 안돼요) | many(여러 명이 몰라요)
     overlay: false, // QR·질문 수를 슬라이드 위에 겹쳐 보일지
     editing: null, // 답변을 고치고 있는 질문
     editText: '',
@@ -237,10 +237,6 @@
 
   // ───────────────────────── 실시간 질문 ─────────────────────────
 
-  function sortedClusters() {
-    return P.dash.clusters.slice().sort((a, b) => Number(b.needsProfessor) - Number(a.needsProfessor) || b.count - a.count || b.createdAt - a.createdAt);
-  }
-
   function clusterTags(c) {
     const tags = [];
     if (c.pinned) tags.push(h('span', { class: 'pill live' }, '교수 답변 고정'));
@@ -302,28 +298,33 @@
     return box;
   }
 
-  // 실시간 질문에 보일 범위. 기본은 "AI 답변을 보고도 아직 모르겠어요를 누른 질문"만 보여 준다.
-  // AI 가 해결한 질문까지 다 보이면 수업 중인 교수가 정작 봐야 할 질문을 놓치기 때문이다.
+  // 실시간 질문에는 교수가 챙겨야 할 질문만 보인다. 아래 세 가지 가운데 어디에도 걸리지 않는 질문
+  // (AI 가 답했고, 다시 묻지도 않았고, 여러 명이 묻지도 않은 질문)은 여기에 나오지 않고 리포트에서 본다.
+  // 다 보이면 수업 중인 교수가 정작 봐야 할 질문을 놓치기 때문이다.
+  const MANY = 3; // "여러 명": 같은 질문으로 묶인 학생 수 (학생 화면의 "모두의 질문"과 같은 기준)
   const FILTERS = {
+    noanswer: {
+      label: 'AI가 답변 못한 질문',
+      // 자료에서 근거를 찾지 못한 질문. 그 밖에 "교수 확인 필요"로 남은 질문(Claude 가 자료에 없다고 본 질문 등)도 여기에 넣는다.
+      test: (c) => c.status === 'no_source' || (c.needsProfessor && c.confused + c.still === 0),
+      sort: (a, b) => b.count - a.count || b.createdAt - a.createdAt,
+      empty: ['AI가 답변하지 못한 질문이 없어요', '강의자료에서 근거를 찾지 못해 AI가 답하지 않은 질문이 여기에 모여요. 교수님이 직접 답할 수 있어요.'],
+    },
     confused: {
-      label: '아직 모르는 질문',
+      label: '이해가 잘 안돼요',
       test: (c) => c.confused + c.still > 0,
       sort: (a, b) => b.confused + b.still - (a.confused + a.still) || b.count - a.count || b.createdAt - a.createdAt,
-      empty: ['"아직 모르겠어요"를 누른 질문이 없어요', '학생이 AI 답변을 보고도 이해하지 못했다고 표시하면 여기에 나타나요. 다른 질문은 위의 "전체"에서 볼 수 있어요.'],
+      empty: ['"아직 모르겠어요"를 누른 질문이 없어요', '학생이 AI 답변을 보고도 이해하지 못했다고 표시하면 여기에 나타나요.'],
     },
-    nosource: {
-      label: '자료에 없음',
-      test: (c) => c.status === 'no_source',
-      sort: (a, b) => b.count - a.count || b.createdAt - a.createdAt,
-      empty: ['자료에 없는 질문이 없어요', '강의자료에서 근거를 찾지 못해 AI가 답하지 않은 질문이 여기에 모여요.'],
-    },
-    all: {
-      label: '전체',
-      test: () => true,
-      sort: null,
-      empty: ['아직 질문이 없어요', '학생들이 QR로 입장해서 질문하면 여기에 모여요.'],
+    many: {
+      label: '여러 명이 몰라요',
+      test: (c) => c.count >= MANY,
+      sort: (a, b) => b.count - a.count || b.confused + b.still - (a.confused + a.still) || b.createdAt - a.createdAt,
+      empty: ['여러 명이 함께 물은 질문이 없어요', '비슷한 질문이 ' + MANY + '명 이상 모이면 여기에 나타나요.'],
     },
   };
+  /** 이 질문이 걸리는 필터 (리포트에서 실시간 질문으로 넘어올 때 그 질문이 보이는 범위를 고른다) */
+  const filterFor = (c) => Object.keys(FILTERS).find((key) => FILTERS[key].test(c)) || null;
 
   function renderPanel() {
     const d = P.dash;
@@ -342,7 +343,7 @@
     if (P.editing && P.editorShownFor === P.editing) return;
     P.editorShownFor = P.editing;
     const filter = FILTERS[P.filter];
-    const list = (filter.sort ? d.clusters.slice().sort(filter.sort) : sortedClusters()).filter(filter.test);
+    const list = d.clusters.slice().sort(filter.sort).filter(filter.test);
     if (!list.length) {
       clear(els.panelBody, h('div', { class: 'empty' }, h('b', null, filter.empty[0]), filter.empty[1]));
       return;
@@ -437,7 +438,7 @@
                   class: 'insight linkish', type: 'button', style: 'width:100%', title: '눌러서 답변 적기',
                   onclick: () => {
                     P.tab = 'present';
-                    P.filter = 'all';
+                    P.filter = filterFor(c) || P.filter;
                     P.openQ = c.id;
                     P.editing = c.id;
                     P.editText = c.answer ? c.answer.text : '';

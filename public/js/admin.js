@@ -406,7 +406,7 @@
       h('h2', { style: 'margin-bottom:8px' }, '게스트 로그인'),
       guestCard(),
       h('div', { style: 'height:22px' }),
-      h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '여럿이 함께 쓰는 로그인 계정이에요. 학번과 이름은 실제 학생 정보가 아닌 가상 값으로 만들어 주세요. 비밀번호는 되돌릴 수 없는 형태로만 저장해서 여기서도 볼 수 없어요. 잊었다면 계정을 지우고 다시 만들어요.'),
+      h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '계정은 환경 변수 없이 아래 "계정 추가"에서 만들어요. 교수 계정은 자기가 만든 강의만, 학생 계정은 자기 질문과 복습노트만 봐요. 한 계정을 여럿이 함께 쓰면 한 사람으로 묶이니 사람마다 계정을 만들어 주세요. 학번과 이름은 실제 학생 정보가 아닌 가상 값으로 만들어 주세요. 비밀번호는 되돌릴 수 없는 형태로만 저장해서 여기서도 볼 수 없어요. 잊었다면 계정을 지우고 다시 만들어요.'),
       h('h2', { style: 'margin-bottom:8px' }, '등록된 계정'),
       h('div', { class: 'card' },
         !list ? h('p', { class: 'muted small' }, '불러오는 중…')

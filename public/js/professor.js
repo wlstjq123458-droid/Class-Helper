@@ -978,6 +978,9 @@
     if (guest) {
       document.getElementById('engine').append(h('span', { class: 'pill' }, '게스트'));
       listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 샘플 강의와 게스트가 만든 강의만 보이고, 샘플 자료는 고치거나 지울 수 없어요. 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
+    } else if (info.professor && info.professor.name) {
+      // 계정으로 들어왔으면 누구로 들어와 있는지 보여 준다. 강의 목록은 이 계정이 만든 강의와 샘플 강의다.
+      document.getElementById('engine').append(h('span', { class: 'pill', title: '이 계정으로 만든 강의와 샘플 강의만 보여요' }, info.professor.name + ' 계정'));
     }
     // e-Class 연동은 .env 에 주소와 토큰이 있고, 서버를 켠 PC 에서 열었을 때만 보인다 (게스트에게는 보이지 않는다)
     if (!guest && info.eclass && info.eclass.enabled && info.eclass.local) panel.enableEclass(info.eclass.host);
