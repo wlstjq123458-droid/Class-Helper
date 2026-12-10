@@ -22,7 +22,7 @@
 .seg { background: #f0e6e8; }
 .pill, .page-tag { background: #f1e7e9; }
 .pill.live { background: var(--ok-weak); }
-.pill.ended { background: var(--primary-weak); }
+.pill.ended { background: #efeff1; color: var(--text-2); }
 .pill.warn { background: var(--warm-weak); }
 .pill.danger { background: var(--danger-weak); }
 body.student { background: #efe8e9; }
@@ -48,5 +48,4 @@ body.student { background: #efe8e9; }
 .s-top .pill.live { background: #fff; color: var(--ok); }
 .s-top .pill.ended { background: rgba(255, 255, 255, 0.9); color: var(--primary-dark); }
 
-/* 첫 화면: 흰 바탕 로그인은 기본 스타일(app.css)을 그대로 쓴다. 위쪽 막대만 학교 색 선을 둔다 */
-.home-nav { border-top: 4px solid var(--primary); }
+/* 첫 화면은 기본 스타일(app.css)을 그대로 쓴다. 학교 사이트의 빨간 윗줄 같은 표시는 넣지 않는다 */

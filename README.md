@@ -52,7 +52,7 @@ node server.js
 
 배포할 때는 `.env` 파일을 올리지 않고, 배포하는 곳의 환경 변수 설정에 같은 이름으로 넣습니다.
 
-첫 화면의 배경 사진은 [Dongseo University Main Campus](https://commons.wikimedia.org/wiki/File:Dongseo_University_Main_Campus.jpg) (© Dongseo University, CC BY-SA 3.0, 위키미디어 공용)이고, 크기는 그대로 두고 화질만 줄였습니다. 파일은 `public/img/dongseo-main-campus.jpg` 입니다.
+첫 화면의 배경 사진은 동서대학교 캠퍼스 사진(© 동서대학교, 사용 허락을 받음)이고, 가로 1920px로 줄이고 밝기를 조금 올렸습니다. 파일은 `public/img/dsu-campus-spring.jpg` 입니다. 예전 배경 `public/img/dongseo-main-campus.jpg` ([Dongseo University Main Campus](https://commons.wikimedia.org/wiki/File:Dongseo_University_Main_Campus.jpg), © Dongseo University, CC BY-SA 3.0)는 지금 화면에서 쓰지 않습니다.
 
 ## 강의와 강의자료
 
