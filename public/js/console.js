@@ -255,6 +255,9 @@
 
   function clusterDetail(c) {
     const box = h('div', { class: 'q-open', onclick: (e) => e.stopPropagation() });
+    // AI 가 만든 답(있으면)과 교수가 적은 답. 교수 답변은 AI 답변을 고치지 않고 따로 붙는다.
+    const aiAnswer = c.answer && c.answer.engine !== 'professor' ? c.answer : null;
+    const profText = c.professor ? c.professor.text : c.answer && c.answer.engine === 'professor' ? c.answer.text : '';
     if (P.editing === c.id) {
       const ta = h('textarea', { class: 'input', rows: '4', maxlength: '1000', 'aria-label': '교수 답변' });
       ta.value = P.editText;
@@ -266,17 +269,23 @@
         P.editing = null;
         render();
       });
+      // AI 답변은 고치지 않는다: 읽기만 하게 보여 주고, 교수 답변은 그 아래에 따로 적는다
+      if (aiAnswer) {
+        box.append(
+          h('div', { class: 'lbl' }, (aiAnswer.scope === 'followup' ? 'AI 보충 설명' : 'AI 답변') + ' (그대로 둬요)'),
+          h('div', { class: 'ai-keep' }, aiAnswer.text));
+      }
       box.append(
-        h('div', { class: 'lbl' }, '교수 답변 (저장하면 학생 화면의 답변이 이 내용으로 바뀌어요)'),
+        h('div', { class: 'lbl', style: aiAnswer ? 'margin-top:10px' : '' }, aiAnswer ? '교수 답변 (AI 답변은 그대로 두고, 그 아래에 교수님 답변으로 따로 보여요)' : '교수 답변 (학생 화면에 교수님 답변으로 보여요)'),
         ta,
         h('div', { class: 'row', style: 'margin-top:8px' },
           h('button', {
             class: 'btn primary sm',
             onclick: async () => {
-              const data = await act('pin:' + c.id, () => api(base + '/clusters/' + c.id + '/pin', { method: 'POST', body: { text: P.editText } }), '교수 답변으로 고정했어요.');
+              const data = await act('pin:' + c.id, () => api(base + '/clusters/' + c.id + '/pin', { method: 'POST', body: { text: P.editText } }), '교수 답변을 올렸어요.');
               if (data) { P.editing = null; render(); }
             },
-          }, '교수 답변으로 고정'),
+          }, '교수 답변 올리기'),
           h('button', { class: 'btn sm', onclick: () => { P.editing = null; render(); } }, '취소')));
       setTimeout(() => ta.focus(), 0);
       return box;
@@ -284,11 +293,12 @@
     box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : (c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
     box.append(h('div', null, c.answer ? c.answer.text : c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 직접 답변을 적어 고정할 수 있어요.'));
     if (c.detail) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '풀어 쓴 설명 ("아직 모르겠어요"를 누른 학생에게 보임)'), h('div', null, c.detail.text));
+    if (c.professor) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '교수 답변 (AI 답변 아래에 따로 보임)'), h('div', null, c.professor.text));
     if (c.variants.length) {
       box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '같은 묶음에 들어온 다른 표현'), h('ul', { class: 'variants' }, c.variants.map((v) => h('li', null, v))));
     }
     box.append(h('div', { class: 'row', style: 'margin-top:10px' },
-      h('button', { class: 'btn sm', onclick: () => { P.editing = c.id; P.editText = c.answer ? c.answer.text : ''; render(); } }, icon('edit', 15), c.answer ? '답변 고쳐서 고정' : '직접 답변하기')));
+      h('button', { class: 'btn sm', onclick: () => { P.editing = c.id; P.editText = profText; render(); } }, icon('edit', 15), profText ? '교수 답변 고치기' : aiAnswer ? '교수 답변 달기' : '직접 답변하기')));
     return box;
   }
 
@@ -362,7 +372,19 @@
   function renderReport() {
     const d = P.dash;
     const s = d.stats;
-    const est = s.estimated ? ' (추정)' : '';
+    // Claude 가 켜져 있으면 실제로 쓴 토큰만 보여 준다. 모의 엔진으로만 동작하면 전부 추정치다.
+    const claudeOn = Boolean(d.engine && d.engine.engine === 'claude');
+    const est = !claudeOn && s.estimated ? ' (추정)' : '';
+    const mockCalls = s.mockCalls || 0;
+    const usedTokens = claudeOn ? s.tokensReal : s.tokensUsed;
+    const avgTokens = claudeOn ? s.avgRealPerQuestion : s.avgTokensPerQuestion;
+    const aiNotice = !claudeOn
+      ? (s.estimated ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:10px' }, '지금은 모의 엔진으로 동작하고 있어서 토큰 수는 "같은 요청을 실제 모델에 보냈다면" 기준의 추정치예요. API 키를 설정하면 실제 사용량으로 집계돼요.') : null)
+      : mockCalls
+        ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:10px' },
+            'AI 호출 ' + fmt(s.aiCalls) + '회 가운데 ' + fmt(mockCalls) + '회는 Claude를 부르지 못해 모의 엔진이 대신 답했어요. 그 ' + fmt(mockCalls) + '회는 토큰을 쓰지 않아서 아래 사용 토큰에 넣지 않았어요. 같은 질문이 다시 들어오면 Claude로 답을 새로 만들어요.',
+            d.engine.note ? h('span', null, ' ' + d.engine.note) : null)
+        : null;
     const maxQ = Math.max(1, ...d.perSlide.map((p) => p.questions));
     const hotNos = d.perSlide.slice().sort((a, b) => b.questions - a.questions).filter((p) => p.questions > 0).slice(0, 2).map((p) => p.no);
     const answered = d.clusters.slice().sort((a, b) => b.count - a.count || a.slideNo - b.slideNo);
@@ -436,12 +458,12 @@
       // AI 효율: 결선 심사의 토큰 측정에 쓰는 숫자. 교수용 숫자와 섞지 않고 따로 묶는다.
       h('section', { class: 'report-section' },
         h('h3', null, 'AI 효율'),
-        s.estimated ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:10px' }, '지금은 모의 엔진으로 동작하고 있어서 토큰 수는 "같은 요청을 실제 모델에 보냈다면" 기준의 추정치예요. API 키를 설정하면 실제 사용량으로 집계돼요.') : null,
+        aiNotice,
         h('div', { class: 'metrics sub' },
-          metric('AI 호출', fmt(s.aiCalls) + '회', '답변 재사용 ' + fmt(s.reuses) + '회'),
+          metric('AI 호출', fmt(s.aiCalls) + '회', '답변 재사용 ' + fmt(s.reuses) + '회' + (claudeOn && mockCalls ? ' · 모의 엔진 ' + fmt(mockCalls) + '회' : '')),
           metric('재사용률', Math.round(s.reuseRate * 100) + '%', 'AI를 다시 부르지 않은 질문 비율'),
-          metric('사용 토큰' + est, fmt(s.tokensUsed), '질문 1건당 평균 ' + fmt(s.avgTokensPerQuestion)),
-          metric('절약 토큰' + est, fmt(s.tokensSaved), '묶기와 재사용으로 아낀 양'),
+          metric('사용 토큰' + est, fmt(usedTokens), '질문 1건당 평균 ' + fmt(avgTokens)),
+          metric('절약 토큰' + (est || (s.savedEstimated ? ' (추정)' : '')), fmt(s.tokensSaved), '묶기와 재사용으로 아낀 양'),
           metric('차단한 글', fmt(s.blocked) + '건', '부적절 표현 필터'))));
   }
 
@@ -666,7 +688,7 @@
     const state = (c) => {
       if (c.status === 'no_source') return h('span', { class: 'pill warn' }, '자료에 없음');
       if (c.confused + c.still > 0) return h('span', { class: 'pill danger' }, '아직 모름 ' + (c.confused + c.still) + '명');
-      if (c.answer && c.answer.engine === 'professor') return h('span', { class: 'pill' }, '교수 답변');
+      if (c.professor || (c.answer && c.answer.engine === 'professor')) return h('span', { class: 'pill' }, '교수 답변');
       return h('span', { class: 'pill' }, 'AI 답변');
     };
     const answerOf = (c) => {
@@ -675,7 +697,9 @@
       }
       return h('div', { class: 'rv-answer' },
         h('div', { class: 'lbl' }, (c.answer.engine === 'professor' ? '교수 답변' : c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((no) => 'p.' + no).join(', ') : '')),
-        h('div', { class: 'txt' }, c.answer.text));
+        h('div', { class: 'txt' }, c.answer.text),
+        c.professor ? h('div', { class: 'lbl', style: 'margin-top:10px' }, '교수 답변') : null,
+        c.professor ? h('div', { class: 'txt' }, c.professor.text) : null);
     };
 
     const back = h('div', { class: 'rv-back', role: 'dialog', 'aria-modal': 'true', 'aria-label': '이번 수업에서 많이 나온 질문' });

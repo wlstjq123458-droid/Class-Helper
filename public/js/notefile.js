@@ -129,6 +129,7 @@
         }
         block(it.answer, { size: 25, bg: C.tint, bar: C.primary, prefix: it.answerBy === 'professor' ? '교수님 답변' : '답변', prefixColor: C.primary });
         if (it.detail) block(it.detail, { size: 24, bg: C.tint, bar: C.primary, prefix: '풀어 쓴 설명', prefixColor: C.primary, color: C.sub });
+        if (it.professor) block(it.professor, { size: 25, bg: C.tint, bar: C.primary, prefix: '교수님 답변', prefixColor: C.primary });
         if (it.sources && it.sources.length) block('근거: ' + it.sources.map((p) => 'p.' + p).join(', '), { size: 20, color: C.faint, bg: C.tint, bar: C.primary, pad: 8 });
         const s = it.study;
         if (!s) return;

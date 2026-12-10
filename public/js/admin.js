@@ -168,7 +168,7 @@
   const LOG_TYPES = [['', '전체'], ['question', '질문'], ['ai', 'AI 호출'], ['student', '학생 로그인·입장'], ['professor', '교수 로그인'], ['session', '수업 시작·종료'], ['feedback', '반응'],
     ['lecture', '강의자료'], ['course', '강의'], ['eclass', 'e-Class'], ['admin', '관리자'], ['request', '요청 오류'], ['server', '서버']];
   const LOG_NAMES = {
-    question: '질문', 'question.metoo': '나도 궁금해요', 'ai.call': 'AI 호출', 'ai.error': 'AI 오류', 'student.join': '입장', feedback: '반응',
+    question: '질문', 'question.metoo': '나도 궁금해요', 'ai.call': 'AI 호출', 'ai.error': 'AI 오류', 'ai.refresh': '답 새로 만들기', 'student.join': '입장', feedback: '반응',
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
@@ -458,6 +458,7 @@
       h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),
       sub ? h('div', { class: 'tiny muted', style: 'margin-top:2px' }, sub) : null);
     const model = u.engine.engine === 'claude' ? u.engine.model : '모의 엔진';
+    const clock = (at) => new Date(at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const m = u.model;
     const pick = async (id) => {
       if (id === m.model || A.modelBusy) return;
@@ -492,6 +493,15 @@
         h('span', { class: 'small muted' }, '지금 AI 엔진: ', h('b', null, model), ' · 동작 기록에 남아 있는 최근 ' + u.logs.keepDays + '일의 AI 호출을 더한 값이에요.'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', onclick: loadUsage }, icon('refresh', 15), '새로 고침')),
+      // Claude 가 지금 실제로 답하고 있는지: 서버를 켠 뒤 마지막으로 성공·실패한 호출
+      u.engine.engine === 'claude'
+        ? h('p', { class: 'notice-bar ' + (u.engine.note ? 'error' : u.engine.okAt ? 'ok' : 'warn'), style: 'margin-bottom:12px' },
+            u.engine.note
+              ? u.engine.note + (u.engine.failAt ? ' (' + clock(u.engine.failAt) + ')' : '')
+              : u.engine.okAt
+                ? 'Claude(' + u.engine.model + ')가 정상으로 답하고 있어요. 마지막으로 성공한 호출: ' + clock(u.engine.okAt)
+                : '서버를 켠 뒤로 아직 Claude를 부른 적이 없어요. 질문이 하나 들어오면 키가 받아들여지는지 여기에 나와요.')
+        : null,
       h('div', { class: 'row wrap', style: 'align-items:stretch;gap:12px' },
         stat('실제 사용 토큰 (Claude)', num(r.total), '입력 ' + num(r.input) + ' · 출력 ' + num(r.output)),
         stat('Claude 호출', num(r.calls) + '회', r.calls ? '호출당 평균 ' + num(r.total / r.calls) + ' 토큰' : '아직 호출이 없어요'),

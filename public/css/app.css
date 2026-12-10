@@ -943,3 +943,8 @@ button.wk-head:hover b { color: var(--text); }
 @media (max-width: 480px) {
   .book-canvas, .book-memo { height: 240px; }
 }
+
+/* 교수님 답변: AI 답변을 바꾸지 않고 그 아래에 따로 붙는다 */
+.prof-reply { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border-left: 3px solid var(--ok); background: var(--ok-weak); }
+.prof-reply .fb { margin-top: 8px; }
+.q-open .ai-keep { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2, rgba(0, 0, 0, 0.04)); color: var(--text-2); white-space: pre-wrap; }

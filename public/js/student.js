@@ -106,11 +106,17 @@
   const slideByNo = (no) => S.slides.find((s) => s.no === no);
   const isLive = () => S.state.session.status === 'live';
 
+  /** 교수님이 준 답변 글. AI 답변 아래에 따로 붙인 것(c.professor)이거나, AI 답변이 없던 질문에 교수님이 직접 준 답 */
+  function profText(c) {
+    if (c.professor) return c.professor.text;
+    return c.answer && c.answer.engine === 'professor' ? c.answer.text : null;
+  }
+
   function applyState(st) {
     const before = S.state && S.state.session.status;
     // 교수님이 내 질문에 새로 답했는지 본다. 이미 내 질문이던 것만 친다(답이 달린 질문에 방금 참여한 것은 알리지 않는다).
-    const profKey = (c) => c.id + '|' + c.answer.text;
-    const byProfessor = (c) => c.joined && c.answer && c.answer.engine === 'professor';
+    const profKey = (c) => c.id + '|' + profText(c);
+    const byProfessor = (c) => c.joined && Boolean(profText(c));
     if (S.state) {
       const mine = new Set(S.state.clusters.filter((c) => c.joined).map((c) => c.id));
       const seen = new Set(S.state.clusters.filter(byProfessor).map(profKey));
@@ -540,6 +546,14 @@
       box.append(h('div', { class: 'fb' }, h('button', { class: 'btn ghost sm', onclick: () => { S.open.add(detailKey); render(); } }, '풀어 쓴 설명도 보기')));
     }
     if (c.joined) CH.add(box, [feedbackRow(c)]);
+    // 교수님 답변은 AI 답변을 바꾸지 않고 그 아래에 따로 보여 준다
+    if (c.professor) {
+      const reply = h('div', { class: 'prof-reply' },
+        h('div', { class: 'answer-head' }, h('span', { class: 'prof' }, icon('check', 13), ' 교수님 답변')),
+        h('div', { class: 'answer-text' }, c.professor.text));
+      CH.add(reply, whichQuestion(c, myText));
+      box.append(reply);
+    }
     return box;
   }
 
@@ -652,6 +666,7 @@
         h('div', { class: 'answer-head' }, it.answerBy === 'professor' ? h('span', { class: 'prof' }, '교수님이 확인한 답변') : '답변'),
         h('div', { class: 'answer-text' }, it.answer));
       if (it.detail) a.append(h('div', { class: 'detail' }, h('div', { class: 'answer-head' }, '풀어 쓴 설명'), h('div', { class: 'answer-text' }, it.detail)));
+      if (it.professor) a.append(h('div', { class: 'prof-reply' }, h('div', { class: 'answer-head' }, h('span', { class: 'prof' }, '교수님 답변')), h('div', { class: 'answer-text' }, it.professor)));
       if (it.sources.length) a.append(h('div', { class: 'tiny muted', style: 'margin-top:6px' }, '근거: ' + it.sources.map((p) => 'p.' + p).join(', ')));
       box.append(a);
       // 복습 자료: 이 질문을 이해하는 데 필요한 용어, 예시, 스스로 확인해 볼 질문
