@@ -896,3 +896,50 @@ button.wk-head:hover b { color: var(--text); }
 .quiz-option.on { border-color: var(--primary); background: var(--primary-weak); font-weight: 700; }
 .quiz-option.on .m { color: var(--primary-dark); }
 .quiz-card .quiz-rows { margin-bottom: 8px; }
+
+/* ── 교수님의 답변: 알림과 "어느 질문에 대한 답인지 보기" ── */
+.prof-note { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--ok); border-radius: 12px; background: var(--ok-weak); }
+.prof-note b { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; font-size: 14px; color: var(--ok); }
+.answer-which { margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--ok); border-radius: 0 8px 8px 0; background: var(--ok-weak); }
+.answer-which .lbl { font-size: 11px; font-weight: 700; color: var(--ok); }
+.answer-which .q { margin: 2px 0; font-size: 14px; font-weight: 700; color: var(--text); }
+.answer-which .meta { font-size: 12px; color: var(--text-2); }
+.turn.flash .bubble.me { animation: turn-flash 1s ease-in-out 3; }
+@keyframes turn-flash { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 45%, transparent); } }
+
+/* ── 관리자: 게스트 접속 기록 ── */
+.modal.guestlog-modal { width: min(680px, 100%); }
+.guestlog-scroll { max-height: 52vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.guestlog-scroll .t { margin: 0; }
+.guestlog-scroll thead th { position: sticky; top: 0; background: var(--surface-2); }
+
+/* ── 수업 도구 줄: 좁으면 다음 줄로, 공책 메뉴 ── */
+.p-tabs { flex-wrap: wrap; }
+.p-tools { flex-wrap: wrap; margin-left: auto; }
+.tool-menu-wrap { position: relative; display: inline-flex; }
+.tool-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 230px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 14px 32px rgba(18, 22, 40, 0.22); }
+.tool-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; text-align: left; color: var(--text); cursor: pointer; }
+.tool-menu-item:hover, .tool-menu-item:focus-visible { background: var(--surface-2); }
+.tool-menu-item span { display: flex; flex-direction: column; min-width: 0; }
+.tool-menu-item b { font-size: 14px; }
+.tool-menu-item small { font-size: 12px; color: var(--text-2); }
+
+/* ── 공책 (스케치 · 메모) ── */
+.tool-float.tool-notebook { width: 440px; }
+.tool-float.tool-notebook.big { width: min(760px, calc(100vw - 16px)); }
+.book-switch, .book-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.book-switch .spacer, .book-tools .spacer, .book-memo-actions .spacer { flex: 1; }
+.book-pane { display: flex; flex-direction: column; gap: 8px; }
+.book-pane[hidden] { display: none; }
+.book-colors { display: flex; gap: 5px; }
+.book-color { width: 24px; height: 24px; padding: 0; border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--line); cursor: pointer; }
+.book-color.on { box-shadow: 0 0 0 2px var(--text); }
+.book-canvas { display: block; width: 100%; height: 300px; border: 1px solid var(--line); border-radius: 10px; background: #fff; cursor: crosshair; touch-action: none; }
+.tool-notebook.big .book-canvas { height: min(460px, calc(100vh - 230px)); }
+.book-memo { width: 100%; height: 300px; resize: none; line-height: 1.55; font-size: 14px; }
+.tool-notebook.big .book-memo { height: min(460px, calc(100vh - 230px)); }
+.book-memo-actions { align-items: center; gap: 6px; flex-wrap: wrap; }
+.book-foot { margin: 0; }
+@media (max-width: 480px) {
+  .book-canvas, .book-memo { height: 240px; }
+}

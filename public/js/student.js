@@ -92,6 +92,8 @@
     noteCode: null, // 복습노트 탭에서 고른 강의자료 (없으면 지금 자료)
     noteSig: '',
     noteDot: false,
+    profNew: [], // 교수님이 새로 답한 내 질문 (알림으로 보여 준다)
+    flash: null, // 방금 찾아간 질문 (잠깐 강조)
     sig: '',
   };
   const els = {};
@@ -106,6 +108,19 @@
 
   function applyState(st) {
     const before = S.state && S.state.session.status;
+    // 교수님이 내 질문에 새로 답했는지 본다. 이미 내 질문이던 것만 친다(답이 달린 질문에 방금 참여한 것은 알리지 않는다).
+    const profKey = (c) => c.id + '|' + c.answer.text;
+    const byProfessor = (c) => c.joined && c.answer && c.answer.engine === 'professor';
+    if (S.state) {
+      const mine = new Set(S.state.clusters.filter((c) => c.joined).map((c) => c.id));
+      const seen = new Set(S.state.clusters.filter(byProfessor).map(profKey));
+      const fresh = st.clusters.filter((c) => byProfessor(c) && mine.has(c.id) && !seen.has(profKey(c)) && !S.profNew.includes(c.id));
+      if (fresh.length) {
+        S.profNew.push(...fresh.map((c) => c.id));
+        toast('교수님이 내 질문에 답변했어요.');
+      }
+    }
+    S.profNew = S.profNew.filter((id) => st.clusters.some((c) => c.id === id && byProfessor(c)));
     S.state = st;
     if (before === 'idle' && st.session.status === 'live') toast('수업이 시작됐어요. 이제 질문할 수 있어요.');
     if (before === 'live' && st.session.status === 'ended') {
@@ -119,7 +134,7 @@
       toast('교수님이 문제를 냈어요.');
       if (els.main) els.main.scrollTop = 0;
     }
-    const sig = JSON.stringify([st.session, st.joined, st.clusters, st.thread, st.quiz]);
+    const sig = JSON.stringify([st.session, st.joined, st.clusters, st.thread, st.quiz, S.profNew]);
     if (sig === S.sig) return;
     S.sig = sig;
     render();
@@ -222,6 +237,8 @@
       S.noteError = null;
       S.noteCode = null;
       S.noteDot = false;
+      S.profNew = [];
+      S.flash = null;
       if (els.input) els.input.value = '';
       const identity = tabIdentity();
       if (st.me && identity) {
@@ -424,6 +441,8 @@
   }
 
   function feedbackRow(c) {
+    // 교수님이 직접 준 답변에는 "이해됐어요 / 아직 모르겠어요"를 묻지 않는다
+    if (c.answer && c.answer.engine === 'professor') return null;
     const busy = S.busy.has('fb:' + c.id);
     const btn = (label, value, primary) => h('button', { class: 'btn sm' + (primary ? ' primary' : ''), disabled: busy, onclick: () => sendFeedback(c.id, value) }, label);
     // #35 수업이 끝난 뒤(복습 모드)에는 표시 버튼 대신 남긴 표시만 보여 준다
@@ -443,7 +462,51 @@
   }
 
   /** 질문 묶음의 답변 영역. where 는 같은 답이 여러 곳에 보일 때 펼침 상태를 구분하는 이름 */
-  function answerBlock(c, where) {
+  /** 교수님의 답변 알림: 어느 질문에 대한 답인지 찾아가는 버튼 */
+  function profNotice() {
+    return S.profNew.map((id) => h('section', { class: 'prof-note', 'aria-label': '교수님의 답변 알림' },
+      h('b', null, icon('check', 15), '교수님이 답변했어요'),
+      h('button', { class: 'btn sm primary', type: 'button', onclick: () => showAnswered(id) }, '어느 질문인지 보기'),
+      h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': '알림 닫기', onclick: () => { S.profNew = S.profNew.filter((x) => x !== id); render(); } }, icon('x', 15))));
+  }
+
+  /** 교수님이 답한 내 질문으로 간다: 질문하기 탭에서 그 질문을 화면 가운데에 놓고 잠깐 강조한다 */
+  function showAnswered(id) {
+    S.profNew = S.profNew.filter((x) => x !== id);
+    S.tab = 'ask';
+    S.open.add('which:' + id);
+    S.flash = id;
+    render();
+    requestAnimationFrame(() => {
+      const el = els.main.querySelector('.turn[data-turn="' + id + '"]');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    setTimeout(() => {
+      if (S.flash !== id) return;
+      S.flash = null;
+      for (const el of els.main.querySelectorAll('.turn.flash')) el.classList.remove('flash');
+    }, 3000);
+  }
+
+  /** 교수님 답변 아래: 어느 질문에 대한 답인지 펼쳐 보는 버튼 */
+  function whichQuestion(c, myText) {
+    const key = 'which:' + c.id;
+    const on = S.open.has(key);
+    const slide = slideByNo(c.slideNo);
+    return [
+      h('div', { class: 'fb' }, h('button', {
+        class: 'btn sm' + (on ? ' on' : ''), type: 'button', 'aria-expanded': on ? 'true' : 'false',
+        onclick: () => { if (on) S.open.delete(key); else S.open.add(key); render(); },
+      }, icon('chat', 14), on ? '질문 접기' : '어느 질문에 대한 답인지 보기')),
+      on ? h('div', { class: 'answer-which' },
+        h('div', { class: 'lbl' }, '교수님이 답한 질문'),
+        h('div', { class: 'q' }, c.question),
+        h('div', { class: 'meta' }, 'p.' + c.slideNo + (slide && slide.title ? ' ' + slide.title : '') + ' · ' + countText(c)),
+        myText && myText !== c.question ? h('div', { class: 'meta' }, '내가 보낸 글: ' + myText) : null) : null,
+    ];
+  }
+
+  function answerBlock(c, where, myText) {
     if (c.status === 'pending') {
       return h('div', { class: 'answer waiting' }, h('div', { class: 'answer-text typing' }, '강의자료를 찾아 답변을 만들고 있어요'));
     }
@@ -462,6 +525,7 @@
     if (a.scope === 'followup' && a.engine !== 'professor') box.append(h('div', { class: 'answer-scope' }, '강의자료에는 없는 말이라, 앞선 답변을 바탕으로 설명했어요.'));
     // 근거 슬라이드가 없는 답(교수님이 직접 적은 답 등)은 sourceChips 가 null 이라, null 을 건너뛰는 CH.add 로 붙인다
     CH.add(box, [h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a')]);
+    if (a.engine === 'professor') CH.add(box, whichQuestion(c, myText));
 
     const struggling = c.feedback === 'confused' || c.feedback === 'still';
     const detailKey = 'detail:' + c.id;
@@ -470,7 +534,7 @@
         h('div', { class: 'answer-head' }, '풀어 쓴 설명'),
         h('div', { class: 'answer-text' }, c.detail.text),
         sourceChips(c, c.detail.sources, where + ':d')));
-    } else if (struggling) {
+    } else if (struggling && a.engine !== 'professor') {
       box.append(h('div', { class: 'detail' }, h('div', { class: 'answer-text typing muted' }, '다른 방식의 설명을 만들고 있어요')));
     } else if (c.detail && !c.joined) {
       box.append(h('div', { class: 'fb' }, h('button', { class: 'btn ghost sm', onclick: () => { S.open.add(detailKey); render(); } }, '풀어 쓴 설명도 보기')));
@@ -547,11 +611,11 @@
     for (const entry of st.thread) {
       const c = clusterById(entry.clusterId);
       if (!c) continue;
-      const turn = h('div', { class: 'turn' });
+      const turn = h('div', { class: 'turn' + (S.flash === c.id ? ' flash' : ''), 'data-turn': c.id });
       turn.append(h('div', { class: 'bubble me' }, entry.kind === 'join' ? h('span', { class: 'tag' }, '나도 궁금해요') : null, entry.text));
       // #6 "답변 재사용" 은 내부 용어라 학생에게는 보이지 않는다
       if (c.count > 1) turn.append(h('div', { class: 'sys-note' }, countText(c)));
-      turn.append(answerBlock(c, 'me'));
+      turn.append(answerBlock(c, 'me', entry.text));
       out.push(turn);
     }
     if (S.pendingText) {
@@ -769,7 +833,7 @@
 
     const keep = els.main.scrollTop;
     // 교수님이 낸 문제는 어느 탭에 있든 맨 위에 보인다
-    clear(els.main, quizCard(), S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
+    clear(els.main, quizCard(), profNotice(), S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
     els.main.scrollTop = keep;
     els.composer.hidden = S.tab === 'note';
     renderSuggest();

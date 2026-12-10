@@ -140,7 +140,10 @@
               h('tbody', null,
                 h('tr', null, h('th', null, '학번'), h('td', { class: 'mono' }, who.studentNo || '(없음)')),
                 h('tr', null, h('th', null, '이름'), h('td', null, who.name || '(없음)')),
-                h('tr', null, h('th', null, '닉네임'), h('td', null, who.nickname)))),
+                h('tr', null, h('th', null, '닉네임'), h('td', null, who.nickname)),
+                // 게스트는 학번·이름이 없다. 대신 입장할 때의 접속 주소와 시간이 나온다.
+                (who.guestAccess || []).map((g) => h('tr', null, h('th', null, '접속 주소'),
+                  h('td', null, h('span', { class: 'mono' }, g.ip), h('div', { class: 'tiny muted' }, timeText(g.at) + ' 입장' + (g.chain ? ' · 경로 ' + g.chain : ''))))))),
             who.simulated ? h('p', { class: 'notice-bar info', style: 'margin-top:10px' }, '가상 학생이에요. 실제 학생 정보가 아니에요.') : null,
             h('p', { class: 'small muted', style: 'margin-top:10px' }, '이 확인은 열람 기록에 남았어요. 창을 닫으면 화면에서 사라져요.'),
             h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: close }, '닫기')));
@@ -169,7 +172,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
+    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -345,6 +348,39 @@
     }
   }
 
+  /** 게스트 접속 기록: 게스트가 들어온 시간과 접속 주소(IP). 문제가 생겼을 때 찾아보는 용도다. */
+  function openGuestAccess() {
+    modal('게스트 접속 기록', (box, close) => {
+      box.classList.add('guestlog-modal');
+      const body = h('div');
+      const KIND = { 'login:professor': '교수 게스트 로그인', 'login:student': '학생 게스트 로그인', 'join:student': '학생 게스트 수업 입장' };
+      const load = async () => {
+        clear(body, h('p', { class: 'muted small' }, '불러오는 중…'));
+        try {
+          const data = await adminApi('/api/admin/guest-access');
+          clear(body,
+            h('p', { class: 'small muted', style: 'margin-bottom:10px' }, '게스트로 들어온 기록만 최근 ' + data.keepDays + '일치를 남겨요. 학교 와이파이처럼 여러 사람이 같은 주소를 쓰는 곳에서는 주소만으로 한 사람을 가려낼 수 없어요. 어느 질문을 쓴 게스트인지는 "질문·작성자 확인" 탭에서 사유를 적고 봐요.'),
+            data.entries.length
+              ? h('div', { class: 'guestlog-scroll' }, h('table', { class: 't' },
+                h('thead', null, h('tr', null, h('th', null, '시간'), h('th', null, '구분'), h('th', null, '접속 주소 (IP)'), h('th', null, '횟수'))),
+                h('tbody', null, data.entries.map((e) => h('tr', null,
+                  h('td', { style: 'white-space:nowrap' }, timeText(e.at), e.lastAt - e.at > 60000 ? h('div', { class: 'tiny muted' }, '~ ' + timeText(e.lastAt)) : null),
+                  h('td', null, (KIND[e.kind + ':' + e.role] || e.kind) + (e.lecture ? ' · ' + e.lecture : '')),
+                  h('td', null, h('span', { class: 'mono' }, e.ip), e.chain ? h('div', { class: 'tiny muted' }, '경로 ' + e.chain) : null),
+                  h('td', null, e.count + '번'))))))
+              : h('div', { class: 'empty' }, h('b', null, '기록이 없어요'), '게스트로 들어온 사람이 아직 없어요.'),
+            h('div', { class: 'row', style: 'margin-top:12px;justify-content:flex-end' },
+              h('button', { class: 'btn', type: 'button', onclick: load }, icon('refresh', 15), '새로 고침'),
+              h('button', { class: 'btn', type: 'button', onclick: close }, '닫기')));
+        } catch (err) {
+          clear(body, h('p', { class: 'notice-bar warn' }, err.message));
+        }
+      };
+      box.append(body);
+      load();
+    });
+  }
+
   /** 게스트 로그인: 아이디·비밀번호 없이 둘러보게 할지 */
   function guestCard() {
     const g = A.guest;
@@ -356,8 +392,10 @@
           h('button', { type: 'button', class: g.on ? 'on' : '', 'aria-pressed': g.on ? 'true' : 'false', disabled: g.locked || A.guestBusy, onclick: () => { if (!g.on) setGuest(true); } }, '켜기'),
           h('button', { type: 'button', class: g.on ? '' : 'on', 'aria-pressed': g.on ? 'false' : 'true', disabled: g.locked || A.guestBusy, onclick: () => { if (g.on) setGuest(false); } }, '끄기')),
         state('교수 게스트', g.professor),
-        state('학생 게스트', g.student)),
-      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 샘플 강의와 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요.'),
+        state('학생 게스트', g.student),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', type: 'button', onclick: openGuestAccess }, icon('users', 15), '게스트 접속 기록 보기')),
+      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 샘플 강의와 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
       g.locked ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어요. 여기서는 켤 수 없어요.') : null,
       g.on && !g.locked && !(g.professor && g.student) ? h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '계정이 하나도 없는 역할은 게스트로도 들어올 수 없어요.') : null);
   }

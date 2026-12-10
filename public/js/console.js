@@ -206,10 +206,6 @@
         class: 'btn' + (P.overlay ? ' on' : ''), 'aria-pressed': P.overlay ? 'true' : 'false', title: '슬라이드 위에 QR과 질문 수를 겹쳐 보여요 (Q 키)',
         onclick: toggleOverlay,
       }, icon('qr', 16), P.overlay ? 'QR 겹쳐 보기 끄기' : 'QR 겹쳐 보기'),
-      h('button', {
-        class: 'btn' + (sketch.isOn() ? ' on' : ''), 'aria-pressed': sketch.isOn() ? 'true' : 'false', title: '슬라이드 위에 펜으로 적어요. 학생 화면에는 보이지 않아요. (D 키)',
-        onclick: sketch.toggle,
-      }, icon('edit', 16), sketch.isOn() ? '필기 끄기' : '필기'),
       h('span', { class: 'spacer' }),
       // #30 QR 겹쳐 보기를 켜면 같은 질문 수가 슬라이드 위에 보이므로 아래에는 한 번만
       questionText && !P.overlay ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
@@ -475,12 +471,28 @@
       class: 'tab' + (P.tab === id ? ' on' : ''), role: 'tab', 'aria-selected': P.tab === id ? 'true' : 'false',
       onclick: () => { P.tab = id; render(); },
     }, icon(ic, 16), ' ' + label);
-    // 수업 도구: 문제 내기, 타이머, 계산기
+    // 수업 도구: 문제 내기, 필기, 공책, 타이머, 계산기
+    const bookItem = (mode, ic, label, hint) => h('button', {
+      class: 'tool-menu-item', type: 'button', role: 'menuitem',
+      onclick: () => { P.bookMenu = false; render(); CH.tools.notebook(mode, { key: code }); },
+    }, icon(ic, 17), h('span', null, h('b', null, label), h('small', null, hint)));
     const openQuizNow = (d.quizzes || []).some((q) => q.status === 'open');
     clear(els.tabs, tab('present', '발표 모드', 'screen'), tab('report', '리포트', 'chart'),
       h('span', { class: 'spacer' }),
       h('div', { class: 'p-tools', role: 'group', 'aria-label': '수업 도구' },
         h('button', { class: 'btn sm' + (openQuizNow ? ' on' : ''), type: 'button', onclick: openQuiz }, icon('quiz', 16), openQuizNow ? '문제 받는 중' : '문제 내기'),
+        // 필기: 슬라이드 위에 바로 적는다 (발표 모드에서만)
+        h('button', {
+          class: 'btn sm' + (sketch.isOn() ? ' on' : ''), type: 'button', 'aria-pressed': sketch.isOn() ? 'true' : 'false', disabled: P.tab !== 'present',
+          title: P.tab === 'present' ? '슬라이드 위에 펜으로 적어요. 학생 화면에는 보이지 않아요. (D 키)' : '발표 모드에서 쓸 수 있어요',
+          onclick: sketch.toggle,
+        }, icon('edit', 16), sketch.isOn() ? '필기 끄기' : '필기'),
+        // 공책: 스케치나 메모를 골라, 옮길 수 있는 작은 창으로 연다
+        h('div', { class: 'tool-menu-wrap' },
+          h('button', { class: 'btn sm', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': P.bookMenu ? 'true' : 'false', onclick: () => { P.bookMenu = !P.bookMenu; render(); } }, icon('note', 16), '공책', icon('down', 13)),
+          P.bookMenu ? h('div', { class: 'tool-menu', role: 'menu' },
+            bookItem('sketch', 'edit', '스케치', '펜으로 그림이나 도식을 그려요'),
+            bookItem('memo', 'note', '메모', '글로 적어 둬요')) : null),
         h('button', { class: 'btn sm', type: 'button', onclick: () => CH.tools.timer() }, icon('clock', 16), '타이머'),
         h('button', { class: 'btn sm', type: 'button', onclick: () => CH.tools.calculator() }, icon('calc', 16), '계산기')));
   }
@@ -759,6 +771,11 @@
       renderReport();
     }
   }
+
+  // 공책 메뉴: 바깥을 누르거나 Esc 를 누르면 닫는다
+  const closeBookMenu = () => { if (P.bookMenu) { P.bookMenu = false; render(); } };
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.tool-menu-wrap')) closeBookMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeBookMenu(); });
 
   document.addEventListener('keydown', (e) => {
     if (!P.dash || P.tab !== 'present') return;

@@ -189,6 +189,21 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   eclass: { ...eclass.status(), local: fromThisPc(req) },
 }));
 
+/**
+ * 게스트 접속 기록에 남길 접속 주소. 배포한 곳에서는 앞단(프록시)이 X-Forwarded-For 에 실제 주소를 넣어 준다.
+ * 그 값의 왼쪽은 보낸 쪽이 꾸밀 수 있으므로, 오른쪽부터 보아 처음 나오는 공인 주소를 대표로 삼고 전체 경로도 함께 남긴다.
+ * 이 값은 store.addGuestAccess 로만 보낸다. 동작 기록(logger)이나 응답에는 넣지 않는다.
+ */
+const PRIVATE_IP = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i;
+function clientAddress(req) {
+  const socket = cleanIp(req.socket.remoteAddress) || '';
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => cleanIp(x.trim()))
+    .filter((x) => /^[0-9a-fA-F:.]{3,45}$/.test(x)).slice(-5);
+  const chain = forwarded.concat(socket ? [socket] : []);
+  const ip = chain.slice().reverse().find((x) => !PRIVATE_IP.test(x)) || forwarded[0] || socket || '(알 수 없음)';
+  return { ip, chain: chain.length > 1 ? chain.join(' > ') : null };
+}
+
 // e-Class 에서 강의자료 불러오기 (읽기 전용).
 // 서버에 넣어 둔 개인 토큰으로 e-Class 를 읽기 때문에, 교수 로그인이 없는 데모에서는 서버를 켠 PC 에서만 쓸 수 있게 막는다.
 function fromThisPc(req) {
@@ -397,6 +412,8 @@ route('POST', api('/join'), async ({ req, params }) => {
   const joined = classroom.join(lecture, deviceId, { studentNo: who.studentNo, name: who.name, pass: classroom.livePass(lecture) });
   // 기록에는 학번·이름을 남기지 않고 내부 번호만 남긴다
   logger.log('student.join', { lecture: lecture.code, student: joined.id, again: Boolean(before), joined: Object.keys(lecture.students).length });
+  // 게스트 학생은 신원이 없으므로, 어느 접속 주소에서 입장했는지를 관리자만 보는 기록에 남긴다 (작성자 확인 때 함께 보인다)
+  if (student.enabled() && student.isGuest(req)) store.addGuestAccess({ kind: 'join', role: 'student', lecture: lecture.code, studentId: joined.id, ...clientAddress(req) });
   return classroom.studentState(lecture, joined);
 });
 
@@ -590,6 +607,7 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
     const result = account.guestLogin();
     if (!result.ok) throw httpError(result.status, result.message);
     res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https'));
+    store.addGuestAccess({ kind: 'login', role, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
     logger.log(role + '.guest', {});
     return { ok: true, expiresAt: result.expiresAt };
   });
@@ -636,7 +654,9 @@ route('POST', new RegExp(`^/api/admin/lectures/${CODE}/reveal$`), async ({ req, 
   if (!result.ok) throw httpError(400, result.message);
   // 누구였는지는 여기에 남기지 않는다. 사유와 함께 남는 열람 기록(store.addAudit)이 따로 있다.
   logger.log('admin.reveal', { lecture: lecture.code, cluster: String(body.clusterId || ''), student: String(body.studentId || '') });
-  return result.identity;
+  // 게스트가 쓴 글이면 학번·이름이 없으므로, 그 게스트가 입장한 접속 주소와 시간을 함께 알려 준다
+  const access = store.listGuestAccess().filter((e) => e.kind === 'join' && e.lecture === lecture.code && e.studentId === String(body.studentId || ''));
+  return access.length ? { ...result.identity, guestAccess: access.map((e) => ({ at: e.at, lastAt: e.lastAt, count: e.count, ip: e.ip, chain: e.chain || null })) } : result.identity;
 });
 
 // 로그인 계정 관리 (관리자만). 비밀번호와 해시는 응답에 넣지 않는다.
@@ -671,6 +691,16 @@ const guestStatus = () => ({ on: guestLogin.on(), locked: guestLogin.locked(), p
 route('GET', /^\/api\/admin\/guest$/, ({ req }) => {
   adminOr401(req);
   return guestStatus();
+});
+
+// 게스트 접속 기록 보기 (관리자만). 어느 질문을 누가 썼는지는 여기에 붙이지 않는다. 그것은 사유를 적는 작성자 확인에서만 보인다.
+route('GET', /^\/api\/admin\/guest-access$/, ({ req }) => {
+  adminOr401(req);
+  logger.log('admin.guestlog', {});
+  return {
+    keepDays: store.GUEST_LOG_DAYS,
+    entries: store.listGuestAccess().map((e) => ({ at: e.at, lastAt: e.lastAt, count: e.count, kind: e.kind, role: e.role, lecture: e.lecture || null, ip: e.ip, chain: e.chain || null })),
+  };
 });
 
 route('PUT', /^\/api\/admin\/guest$/, async ({ req }) => {

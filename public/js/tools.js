@@ -1,4 +1,4 @@
-/* Class Helper 수업 도구: 타이머, 계산기
+/* Class Helper 수업 도구: 타이머, 계산기, 공책(스케치·메모)
  * 화면 위에 떠 있는 작은 창으로 열린다. 서버와 주고받는 것이 없고, 이 화면 안에서만 돈다.
  */
 (function () {
@@ -22,10 +22,6 @@
     const head = h('div', { class: 'tool-head' }, h('b', null, title),
       h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': title + ' 닫기', onclick: close }, icon('x', 16)));
     const el = h('section', { class: 'tool-float tool-' + name, role: 'dialog', 'aria-label': title, tabindex: '-1' }, head, body);
-    // 여러 창을 열면 왼쪽으로 나란히 놓는다 (좁은 화면에서는 조금씩 비켜 놓는다)
-    const side = innerWidth >= 640 ? open.size * 276 : open.size * 20;
-    el.style.right = 16 + side + 'px';
-    el.style.bottom = 16 + (innerWidth >= 640 ? 0 : open.size * 20) + 'px';
     // 끌어서 옮기기
     let drag = null;
     head.addEventListener('pointerdown', (e) => {
@@ -44,9 +40,15 @@
     head.addEventListener('pointerup', drop);
     head.addEventListener('pointercancel', drop);
     onClose = build(body, el) || null;
-    open.set(name, { close });
+    const others = [...open.values()];
+    open.set(name, { close, el });
     // 전체 화면으로 발표 중이면 그 화면 안에 띄워야 보인다
     (document.fullscreenElement || document.body).append(el);
+    // 이미 열린 창이 있으면 그 왼쪽에 나란히 놓는다. 자리가 모자라면(좁은 화면) 조금씩 비켜 놓는다.
+    const used = others.reduce((sum, o) => sum + o.el.offsetWidth + 12, 0);
+    const fits = 16 + used + el.offsetWidth <= innerWidth - 4;
+    el.style.right = 16 + (fits ? used : others.length * 20) + 'px';
+    el.style.bottom = 16 + (fits ? 0 : others.length * 20) + 'px';
     el.focus({ preventScroll: true });
     return el;
   }
@@ -260,5 +262,236 @@
     });
   }
 
-  CH.tools = { timer, calculator, evaluate };
+  // ───────────────────────── 공책 (스케치 · 메모) ─────────────────────────
+  // 수업 중에 따로 그리거나 적어 두는 곳. 이 브라우저에만 저장되고 서버나 학생 화면으로 가지 않는다.
+
+  let book = null; // 열려 있는 공책
+  const BOOK_COLORS = [['#1c1d1f', '검정'], ['#d92d20', '빨강'], ['#1d4ed8', '파랑'], ['#15803d', '초록']];
+  const BOOK_MEMO_MAX = 5000;
+  const BOOK_STROKES_MAX = 600; // 저장해 두는 획 수 (넘으면 오래된 것부터 뺀다)
+
+  /** mode: 'sketch' | 'memo', opts.key: 저장 이름을 구분하는 값(강의자료 코드 등) */
+  function notebook(mode, opts) {
+    if (book) {
+      book.setMode(mode);
+      return book.el;
+    }
+    const storageKey = 'ch-notebook-' + ((opts && opts.key) || 'default');
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch (e) { saved = {}; }
+    const data = { memo: typeof saved.memo === 'string' ? saved.memo.slice(0, BOOK_MEMO_MAX) : '', strokes: Array.isArray(saved.strokes) ? saved.strokes : [] };
+    let saveTimer = null;
+    const saveNow = () => {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ memo: data.memo, strokes: data.strokes.slice(-BOOK_STROKES_MAX) }));
+      } catch (e) { /* 저장 공간이 모자라면 이번 창에서만 유지한다 */ }
+    };
+    const save = () => { if (!saveTimer) saveTimer = setTimeout(saveNow, 400); };
+
+    return floatPanel('notebook', '공책', (body, el) => {
+      const ui = { mode: mode === 'memo' ? 'memo' : 'sketch', color: BOOK_COLORS[0][0], width: 2.5, eraser: false, history: [] };
+
+      // ── 스케치 ──
+      const canvas = h('canvas', { class: 'book-canvas', 'aria-label': '스케치 종이' });
+      const ctx = canvas.getContext('2d');
+      const strokeStyle = (s, scale) => {
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = s.e ? '#ffffff' : s.c;
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.lineWidth = (s.e ? 18 : s.w) * scale;
+      };
+      const drawStroke = (s, from) => {
+        const W = canvas.width;
+        const H = canvas.height;
+        strokeStyle(s, W / 400);
+        const p = s.p;
+        if (p.length === 2) { // 점 하나
+          ctx.beginPath();
+          ctx.arc(p[0] * W, p[1] * H, ctx.lineWidth / 2, 0, Math.PI * 2);
+          ctx.fill();
+          return;
+        }
+        const start = Math.max(0, (from || 0) - 2);
+        ctx.beginPath();
+        ctx.moveTo(p[start] * W, p[start + 1] * H);
+        for (let i = start + 2; i < p.length; i += 2) ctx.lineTo(p[i] * W, p[i + 1] * H);
+        ctx.stroke();
+      };
+      const redraw = () => {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        for (const s of data.strokes) drawStroke(s);
+      };
+      /** 종이의 보이는 크기에 맞춰 그림판의 실제 점 수를 맞춘다 (창 크기를 바꿨을 때도) */
+      const fit = () => {
+        const r = canvas.getBoundingClientRect();
+        if (!r.width) return;
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.round(r.width * ratio);
+        const hgt = Math.round(r.height * ratio);
+        if (canvas.width !== w || canvas.height !== hgt) {
+          canvas.width = w;
+          canvas.height = hgt;
+        }
+        redraw();
+      };
+      let current = null;
+      const point = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const round = (v) => Math.round(Math.min(Math.max(v, 0), 1) * 10000) / 10000;
+        return [round((e.clientX - r.left) / r.width), round((e.clientY - r.top) / r.height)];
+      };
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        current = { c: ui.color, w: ui.width, p: point(e) };
+        if (ui.eraser) current.e = 1;
+        drawStroke(current);
+      });
+      canvas.addEventListener('pointermove', (e) => {
+        if (!current) return;
+        const [x, y] = point(e);
+        const p = current.p;
+        if (p[p.length - 2] === x && p[p.length - 1] === y) return;
+        p.push(x, y);
+        drawStroke(current, p.length - 2);
+      });
+      const finish = () => {
+        if (!current) return;
+        data.strokes.push(current);
+        ui.history.push({ type: 'stroke' });
+        current = null;
+        redraw(); // 이어 그린 조각들을 한 번에 다시 그려, 되돌리거나 다시 열었을 때와 같은 모양으로 맞춘다
+        save();
+        drawTools();
+      };
+      canvas.addEventListener('pointerup', finish);
+      canvas.addEventListener('pointercancel', finish);
+      const undo = () => {
+        const last = ui.history.pop();
+        if (last && last.type === 'clear') data.strokes = last.strokes;
+        else if (data.strokes.length) data.strokes.pop();
+        redraw();
+        save();
+        drawTools();
+      };
+      const clearAll = () => {
+        if (!data.strokes.length) return;
+        ui.history.push({ type: 'clear', strokes: data.strokes });
+        data.strokes = [];
+        redraw();
+        save();
+        drawTools();
+      };
+      const savePng = () => {
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const a = h('a', { href: url, download: '공책_스케치.png' });
+          document.body.append(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 2000);
+        }, 'image/png');
+      };
+      const tools = h('div', { class: 'book-tools' });
+      const drawTools = () => clear(tools,
+        h('div', { class: 'book-colors', role: 'group', 'aria-label': '펜 색' }, BOOK_COLORS.map(([c, name]) => h('button', {
+          class: 'book-color' + (!ui.eraser && ui.color === c ? ' on' : ''), type: 'button', style: 'background:' + c, 'aria-label': name + ' 펜', 'aria-pressed': !ui.eraser && ui.color === c ? 'true' : 'false',
+          onclick: () => { ui.color = c; ui.eraser = false; drawTools(); },
+        }))),
+        h('div', { class: 'seg', role: 'group', 'aria-label': '펜 굵기' },
+          h('button', { type: 'button', class: ui.width < 4 ? 'on' : '', onclick: () => { ui.width = 2.5; drawTools(); } }, '가늘게'),
+          h('button', { type: 'button', class: ui.width < 4 ? '' : 'on', onclick: () => { ui.width = 6; drawTools(); } }, '굵게')),
+        h('button', { class: 'btn sm' + (ui.eraser ? ' on' : ''), type: 'button', 'aria-pressed': ui.eraser ? 'true' : 'false', onclick: () => { ui.eraser = !ui.eraser; drawTools(); } }, '지우개'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', type: 'button', disabled: !data.strokes.length && !ui.history.length, onclick: undo }, '되돌리기'),
+        h('button', { class: 'btn sm', type: 'button', 'aria-label': '모두 지우기', title: '모두 지우기', disabled: !data.strokes.length, onclick: clearAll }, icon('trash', 15)),
+        h('button', { class: 'btn sm', type: 'button', 'aria-label': '이미지로 저장', title: '이미지로 저장', onclick: savePng }, icon('download', 15)));
+      const sketchPane = h('div', { class: 'book-pane' }, tools, canvas);
+
+      // ── 메모 ──
+      const memo = h('textarea', { class: 'input book-memo', maxlength: String(BOOK_MEMO_MAX), 'aria-label': '메모', placeholder: '수업 중에 떠오른 것을 적어 두세요.' });
+      memo.value = data.memo;
+      const count = h('span', { class: 'tiny muted' });
+      const memoActions = h('div', { class: 'row book-memo-actions' });
+      let sure = null; // "모두 지우기"를 한 번 더 눌러야 지운다
+      const drawMemoActions = () => {
+        count.textContent = memo.value.length + ' / ' + BOOK_MEMO_MAX + '자';
+        clear(memoActions, count, h('span', { class: 'spacer' }),
+          h('button', { class: 'btn sm', type: 'button', disabled: !memo.value, onclick: async () => { if (await CH.copyText(memo.value)) CH.toast('메모를 복사했어요.'); } }, icon('copy', 15), '복사'),
+          h('button', { class: 'btn sm', type: 'button', disabled: !memo.value, onclick: () => CH.downloadText('공책_메모.txt', memo.value) }, icon('download', 15), '글 파일'),
+          h('button', {
+            class: 'btn sm' + (sure ? ' danger' : ''), type: 'button', disabled: !memo.value,
+            onclick: () => {
+              if (!sure) {
+                sure = setTimeout(() => { sure = null; drawMemoActions(); }, 3000);
+              } else {
+                clearTimeout(sure);
+                sure = null;
+                memo.value = '';
+                data.memo = '';
+                save();
+              }
+              drawMemoActions();
+            },
+          }, sure ? '한 번 더 누르면 지워요' : '모두 지우기'));
+      };
+      memo.addEventListener('input', () => { data.memo = memo.value; save(); drawMemoActions(); });
+      const memoPane = h('div', { class: 'book-pane' }, memo, memoActions);
+
+      // ── 공통: 스케치 / 메모 바꾸기, 창 크기 ──
+      const switcher = h('div', { class: 'book-switch' });
+      const show = () => {
+        clear(switcher,
+          h('div', { class: 'seg', role: 'tablist', 'aria-label': '공책 종류' },
+            h('button', { type: 'button', role: 'tab', class: ui.mode === 'sketch' ? 'on' : '', 'aria-selected': ui.mode === 'sketch' ? 'true' : 'false', onclick: () => setMode('sketch') }, '스케치'),
+            h('button', { type: 'button', role: 'tab', class: ui.mode === 'memo' ? 'on' : '', 'aria-selected': ui.mode === 'memo' ? 'true' : 'false', onclick: () => setMode('memo') }, '메모')),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { el.classList.toggle('big'); keepInside(); show(); requestAnimationFrame(fit); } }, icon('expand', 14), el.classList.contains('big') ? '작게' : '크게'));
+        sketchPane.hidden = ui.mode !== 'sketch';
+        memoPane.hidden = ui.mode !== 'memo';
+        if (ui.mode === 'sketch') { drawTools(); requestAnimationFrame(fit); } else drawMemoActions();
+      };
+      /** 창을 키웠을 때 화면 밖으로 나가지 않게 한다 */
+      const keepInside = () => requestAnimationFrame(() => {
+        const r = el.getBoundingClientRect();
+        if (r.left < 4 || r.top < 4) Object.assign(el.style, { left: Math.max(4, Math.min(r.left, innerWidth - r.width - 4)) + 'px', top: Math.max(4, Math.min(r.top, innerHeight - r.height - 4)) + 'px', right: 'auto', bottom: 'auto' });
+      });
+      function setMode(next) {
+        ui.mode = next === 'memo' ? 'memo' : 'sketch';
+        show();
+        keepInside();
+        if (ui.mode === 'memo') memo.focus({ preventScroll: true });
+      }
+      el.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z' || e.key === 'ㅋ') && ui.mode === 'sketch') {
+          e.preventDefault();
+          e.stopPropagation();
+          undo();
+        } else if (e.target === memo) {
+          e.stopPropagation(); // 메모를 적는 동안 수업 화면의 단축키(슬라이드 넘기기 등)가 눌리지 않게 한다
+        }
+      });
+      const onResize = () => { if (ui.mode === 'sketch') fit(); };
+      window.addEventListener('resize', onResize);
+      body.append(switcher, sketchPane, memoPane,
+        h('p', { class: 'tiny muted book-foot' }, '이 브라우저에만 저장돼요. 학생 화면에는 보이지 않아요.'));
+      book = { el, setMode: (m) => { setMode(m); el.focus({ preventScroll: true }); } };
+      show();
+      if (ui.mode === 'memo') setTimeout(() => memo.focus({ preventScroll: true }), 0);
+      return () => {
+        window.removeEventListener('resize', onResize);
+        clearTimeout(sure);
+        if (saveTimer) saveNow();
+        book = null;
+      };
+    });
+  }
+
+  CH.tools = { timer, calculator, notebook, evaluate };
 })();
