@@ -115,9 +115,25 @@ function cleanDeviceId(value) {
   return id;
 }
 
+/**
+ * 이 기기가 지금 이 강의자료에 입장해도 되는지.
+ *   이미 들어와 있는 기기(수업 중이면 이번 수업의 입장권으로 들어온 기기): 된다. 새로 고침, 수업 뒤 복습노트 보기.
+ *   수업 도중에 강의자료만 바뀐 경우: 앞 자료에 이번 입장권으로 들어와 있던 기기는 된다.
+ *   그 밖에는 수업 중이고 이번 수업의 입장권을 가져와야 한다. 교수도 마찬가지다: 학생 화면은 QR 창의
+ *   "이 기기에서 학생 화면 열기"(입장권이 든 주소)로 연다. 예외를 두면 지난 QR 이 통하는 길이 생긴다.
+ */
+function joinGate(lecture, deviceId, pass) {
+  if (deviceId) {
+    if (classroom.admitted(lecture, classroom.findStudent(lecture, deviceId))) return { ok: true };
+    if (classroom.carriedPass(lecture, deviceId)) return { ok: true };
+  }
+  return classroom.checkPass(lecture, pass);
+}
+
 function studentOr401(lecture, deviceId) {
   const student = classroom.findStudent(lecture, cleanDeviceId(deviceId));
   if (!classroom.hasIdentity(student)) throw httpError(401, '먼저 학번과 이름을 입력하고 수업에 입장해 주세요.');
+  if (!classroom.admitted(lecture, student)) throw httpError(401, '새 수업이 시작됐어요. 교수님 화면에 떠 있는 이번 수업의 QR 코드로 다시 입장해 주세요.');
   classroom.markPresent(lecture, student);
   return student;
 }
@@ -247,10 +263,24 @@ route('DELETE', new RegExp(`^/api/courses/${CODE}$`), ({ params }) => {
 });
 
 // 학생이 입장 코드(강의 코드 또는 강의자료 코드)로 들어왔을 때 보여 줄 강의자료
-route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params }) => {
-  const result = classroom.enter(params[0]);
+route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ params, query }) => {
+  // deviceId 는 "이 기기가 입장했던 자료"를 고르고, 지금 들어갈 수 있는지 미리 알려 주는 데만 쓴다 (없어도 된다)
+  const deviceId = /^[A-Za-z0-9_-]{8,80}$/.test(query.get('deviceId') || '') ? query.get('deviceId') : null;
+  const result = classroom.enter(params[0], deviceId);
   if (!result.ok) throw httpError(result.status, result.message);
-  return { lectureCode: result.lectureCode };
+  const lecture = store.getLecture(result.lectureCode);
+  // gate: 이 기기가 지금 입장할 수 없으면 그 까닭. 학생 화면이 학번·이름을 받기 전에 안내한다. (실제 확인은 입장할 때 다시 한다)
+  const gate = joinGate(lecture, deviceId, result.usedPass ? params[0] : '');
+  // 넣은 코드가 입장권이었는지만 알려 주고, 입장권 자체는 돌려주지 않는다.
+  return { lectureCode: result.lectureCode, courseCode: result.courseCode, usedPass: result.usedPass, gate: gate.ok ? null : { reason: gate.reason, message: gate.message } };
+});
+
+// 이 강의(과목·분반)의 이번 수업 QR·입장 코드 (교수만). 수업 중이 아니면 pass 가 null 이다.
+route('GET', new RegExp(`^/api/courses/${CODE}/pass$`), ({ params, guest }) => {
+  const course = store.getCourse(params[0]);
+  if (!course) throw httpError(404, '강의를 찾을 수 없어요.');
+  if (guest && !guestCourse(course)) throw guestDenied();
+  return { pass: classroom.coursePass(course) };
 });
 
 // 강의자료 목록 / 등록 / 삭제
@@ -325,7 +355,7 @@ route('GET', api('/state'), ({ params, query }) => {
   const student = deviceId ? classroom.findStudent(lecture, deviceId) : null;
   // 학생 화면이 2초마다 여기를 부른다. 그때마다 "지금 들어와 있음"으로 표시해서 입장 인원을 센다.
   // hidden=1 은 화면이 가려진 탭이라는 뜻이다. 그런 탭은 확인이 드물게 오므로 더 오래 기다려 준다.
-  if (classroom.hasIdentity(student)) classroom.markPresent(lecture, student, query.get('hidden') === '1');
+  if (classroom.admitted(lecture, student)) classroom.markPresent(lecture, student, query.get('hidden') === '1');
   return classroom.studentState(lecture, student, deviceId);
 });
 
@@ -356,7 +386,15 @@ route('POST', api('/join'), async ({ req, params }) => {
   if (before && !before.simulated && before.studentNo && (before.studentNo !== who.studentNo || before.name !== who.name)) {
     throw httpError(409, '이 기기는 이미 다른 학번·이름으로 입장했어요. 화면을 새로 고친 뒤 다시 입장해 주세요.');
   }
-  const joined = classroom.join(lecture, deviceId, { studentNo: who.studentNo, name: who.name });
+  // 이번 수업의 입장권(QR·입장 코드)이 있어야 들어온다. 지난 수업의 QR 로는 들어올 수 없다.
+  const gate = joinGate(lecture, deviceId, body.pass);
+  if (!gate.ok) {
+    logger.log('student.join.denied', { lecture: lecture.code, reason: gate.reason });
+    const err = httpError(403, gate.message);
+    err.reason = gate.reason;
+    throw err;
+  }
+  const joined = classroom.join(lecture, deviceId, { studentNo: who.studentNo, name: who.name, pass: classroom.livePass(lecture) });
   // 기록에는 학번·이름을 남기지 않고 내부 번호만 남긴다
   logger.log('student.join', { lecture: lecture.code, student: joined.id, again: Boolean(before), joined: Object.keys(lecture.students).length });
   return classroom.studentState(lecture, joined);
@@ -434,6 +472,34 @@ route('POST', api('/clusters/(q\\d+)/pin'), async ({ req, params }) => {
   return classroom.dashboard(lecture);
 });
 
+// 객관식 문제: 내기·마감·정답 공개·삭제는 교수, 답하기는 입장한 학생
+route('POST', api('/quizzes'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  const result = classroom.createQuiz(lecture, body);
+  if (!result.ok) throw httpError(400, result.message);
+  logger.log('quiz.create', { lecture: lecture.code, quiz: result.quiz.id, options: result.quiz.options.length, seconds: result.quiz.seconds, hasAnswer: result.quiz.correct != null });
+  return classroom.dashboard(lecture);
+});
+
+route('POST', api('/quizzes/(z\\d+)'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  const result = classroom.quizAction(lecture, params[1], body.action);
+  if (!result.ok) throw httpError(result.status, result.message);
+  logger.log('quiz.' + body.action, { lecture: lecture.code, quiz: params[1], answers: Object.keys(result.quiz.answers).length });
+  return classroom.dashboard(lecture);
+});
+
+route('POST', api('/quizzes/(z\\d+)/answer'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  const student = studentOr401(lecture, body.deviceId);
+  const result = classroom.answerQuiz(lecture, student, params[1], body.choice);
+  if (!result.ok) throw httpError(result.status, result.message);
+  return classroom.studentState(lecture, student);
+});
+
 // 게스트 교수가 할 수 있는 일
 //   볼 수 있는 강의    : 샘플 강의, 게스트가 만든 강의 (계정으로 로그인한 교수가 만든 강의는 보이지 않는다)
 //   수업 진행·답변     : 위 강의의 자료
@@ -471,6 +537,7 @@ function guestGuard(method, pathname) {
 // 교수만 쓰는 API. 여기 없는 것은 학생 화면이 쓰는 것(입장, 질문, 상태, 슬라이드 읽기)이거나 관리자 API(따로 인증)다.
 const PROFESSOR_ONLY = [
   ['GET', /^\/api\/courses$/],
+  ['GET', /^\/api\/courses\/[^/]+\/pass$/],
   ['POST', /^\/api\/courses$/],
   ['DELETE', /^\/api\/courses\/[^/]+$/],
   ['POST', /^\/api\/lectures$/],
@@ -479,6 +546,7 @@ const PROFESSOR_ONLY = [
   ['GET', /^\/api\/lectures\/[^/]+\/dashboard$/],
   ['POST', /^\/api\/lectures\/[^/]+\/(session|simulate)$/],
   ['POST', /^\/api\/lectures\/[^/]+\/clusters\/[^/]+\/pin$/],
+  ['POST', /^\/api\/lectures\/[^/]+\/quizzes(\/[^/]+)?$/], // 문제 내기, 마감·정답 공개·삭제 (답하기 …/answer 는 학생)
   ['GET', /^\/api\/eclass\//],
 ];
 const PROFESSOR_PAGE = /^\/p(\/|$)/; // 교수 화면: /p, /p/코드, /p/코드/edit
@@ -714,7 +782,7 @@ route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
     };
   });
   const blank = () => ({ calls: 0, input: 0, output: 0, total: 0, cost: 0 });
-  const real = { ...blank(), byKind: { answer: blank(), detail: blank(), note: blank() }, costKnown: true };
+  const real = { ...blank(), byKind: { answer: blank(), followup: blank(), detail: blank(), note: blank(), study: blank() }, costKnown: true };
   const mock = blank();
   const days = [];
   for (const date of logger.dates().slice().reverse()) {
@@ -878,7 +946,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('Connection', 'close');
       res.once('finish', () => req.destroy());
     }
-    sendJson(res, err.status || 500, { message: err.status ? err.message : '서버에서 문제가 생겼어요.', login: err.login });
+    sendJson(res, err.status || 500, { message: err.status ? err.message : '서버에서 문제가 생겼어요.', login: err.login, reason: err.reason });
   }
 });
 

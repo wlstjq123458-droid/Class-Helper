@@ -4,7 +4,7 @@
    보여 주려는 것: e-Class 안의 "QR 코드 확인" 버튼 → QR → Class Helper 학생 화면 */
 (function () {
   'use strict';
-  const { h, clear, icon, api, statusPill, openQrModal, qrSvg, baseUrls } = CH;
+  const { h, clear, icon, api, statusPill, openQrModal, qrSvg, baseUrls, coursePass } = CH;
 
   const globalEl = document.getElementById('global');
   const trayEl = document.getElementById('tray');
@@ -235,14 +235,23 @@
     const qrBox = h('div', { class: 'ec-qr' });
     const urlBox = h('div', { class: 'ec-qr-url' });
     const joined = h('b', null, '–');
-    baseUrls().then((b) => {
-      const url = b.list[0].url + '/j/' + course.code;
+    // QR 과 입장 코드는 수업을 시작할 때마다 새로 만들어진다. 교수만 볼 수 있고, 수업 중이 아니면 없다.
+    const codeText = h('b', null, '–');
+    const waiting = (text) => clear(qrBox, h('p', { class: 'ec-qr-wait' }, text));
+    Promise.all([baseUrls(), coursePass(course.code)]).then(([b, pass]) => {
+      if (typeof pass !== 'string') {
+        waiting(pass === false ? '수업이 시작되면 교수님 화면에 QR 코드가 떠요.' : '수업을 시작하면 이번 수업의 QR 코드가 만들어져요.');
+        urlBox.textContent = '수업마다 새 QR이에요. 지난 수업의 QR로는 들어올 수 없어요.';
+        return;
+      }
+      const url = b.list[0].url + '/j/' + pass;
       clear(qrBox, qrSvg(url));
+      codeText.textContent = pass;
       urlBox.textContent = url;
-    }).catch(() => {});
+    }).catch(() => waiting('QR 코드를 읽지 못했어요. 화면을 새로 고쳐 주세요.'));
     api('/api/enter/' + course.code).then((e) => api('/api/lectures/' + e.lectureCode + '/state')).then((st) => { joined.textContent = st.joined; }).catch(() => {});
     return h('div', { class: 'ec-helper' },
-      h('div', { class: 'ec-helper-qr' }, qrBox, h('div', { class: 'ec-code' }, '입장 코드 ', h('b', null, course.code)), urlBox),
+      h('div', { class: 'ec-helper-qr' }, qrBox, h('div', { class: 'ec-code' }, '입장 코드 ', codeText), urlBox),
       h('div', { class: 'ec-helper-text' },
         h('h2', null, 'Class Helper', live ? h('span', { class: 'pill live', style: 'margin-left:8px' }, '수업 중') : null),
         h('p', null, '손을 들지 않고도 질문할 수 있는 수업 도우미예요. 휴대폰으로 QR 코드를 찍고 들어오면 됩니다.'),

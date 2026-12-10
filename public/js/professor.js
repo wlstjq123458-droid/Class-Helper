@@ -1,7 +1,7 @@
 /* 교수 화면 ①: 강의(과목·분반) 목록, 강의 추가, 강의자료 여러 개 올리기 */
 (function () {
   'use strict';
-  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, modal, openQrModal } = CH;
+  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, modal, openQrModal, confirmBox } = CH;
 
   const listEl = document.getElementById('list');
   const PDF_LIMIT = 40 * 1024 * 1024;
@@ -11,6 +11,8 @@
     adding: null, // "자료 추가" 창을 열어 둔 강의의 코드
     sel: (() => { try { return sessionStorage.getItem('ch-prof-course'); } catch (e) { return null; } })(), // 지금 보고 있는 강의(분반)의 코드
     last: {}, // 과목마다 마지막으로 본 분반
+    // 'dash': 모든 과목을 한눈에 보는 대시보드(처음 화면), 'course': 고른 분반의 자료
+    view: (() => { try { return sessionStorage.getItem('ch-prof-view') === 'course' ? 'course' : 'dash'; } catch (e) { return 'dash'; } })(),
     query: '', // 과목 찾기에 적은 글
     secAdd: false, // 분반 추가 칸을 열어 두었는지
     mode: 'pdf',
@@ -81,7 +83,8 @@
   function courseMetaLine(course) {
     const c = course.files.length ? courseProgress(course) : null;
     return h('div', { class: 'pv-meta' },
-      h('span', null, '학생 입장 코드 ', h('b', { class: 'mono' }, course.code)),
+      // 입장 코드(QR)는 수업을 시작할 때마다 새로 만들어진다. 수업 중일 때만 보인다.
+      course.pass ? h('span', null, '이번 수업 입장 코드 ', h('b', { class: 'mono' }, course.pass)) : h('span', null, '입장 코드는 수업을 시작하면 만들어져요'),
       course.sample ? h('span', null, '샘플') : null,
       c ? h('span', { class: 'pv-prog' }, '진도 ', h('b', null, c.pct + '%'), progressBar(c.reached, c.total, c.live)) : null,
       c ? h('span', null, c.nextText) : h('span', null, '강의자료를 올리면 수업을 시작할 수 있어요'));
@@ -95,6 +98,8 @@
   const tight = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
   const colorOf = (course) => SEC_COLORS[Math.max(P.courses.indexOf(course), 0) % SEC_COLORS.length];
   const secStyle = (course) => '--sec:' + colorOf(course);
+  // 왼쪽 목록에서 과목을 구분하는 테두리 색. 과목 순서대로 하나씩 (채도를 낮춘 색이라 옅게 섞어 쓴다)
+  const SUBJ_COLORS = ['#b4475a', '#3f8f7a', '#c98a3b', '#4d7fc4', '#8a68b8', '#5c9a4a', '#c2693f', '#3c96a8'];
   const sectionLabel = (course) => course.section || '분반 없음';
 
   function subjects() {
@@ -123,6 +128,23 @@
     return subj ? { subj, course: subj.courses.find((c) => c.code === P.sel) } : null;
   }
 
+  function setView(view) {
+    P.view = view;
+    try { sessionStorage.setItem('ch-prof-view', view); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
+  }
+
+  /** 왼쪽 맨 위의 "대시보드": 모든 과목과 분반을 한 화면에 */
+  function showDash() {
+    if (!P.busy) { // 올리는 중이면 자료 추가 창을 그대로 둔다
+      P.adding = null;
+      panel.clearResult();
+    }
+    P.secAdd = false;
+    setView('dash');
+    renderSide();
+    renderMain();
+  }
+
   function select(code) {
     if (P.sel !== code) {
       P.secAdd = false;
@@ -132,6 +154,7 @@
       }
     }
     P.sel = code;
+    setView('course');
     const subj = subjects().find((s) => s.courses.some((c) => c.code === code));
     if (subj) P.last[subj.key] = code;
     try { sessionStorage.setItem(SEL_KEY, code); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
@@ -146,9 +169,13 @@
     searchInput.hidden = subjects().length < 6 && !P.query;
     const list = visibleSubjects();
     const now = current(list);
+    const dash = P.view === 'dash';
+    dashButton.classList.toggle('on', dash);
+    dashButton.setAttribute('aria-current', dash ? 'page' : 'false');
+    const order = subjects().map((s) => s.key); // 찾기로 목록이 줄어도 과목의 색은 그대로 둔다
     clear(subjListEl, list.length ? list.map((subj) => {
-      const on = Boolean(now && now.subj.key === subj.key);
-      return h('div', { class: 'pv-subj' + (on ? ' on' : '') },
+      const on = Boolean(!dash && now && now.subj.key === subj.key);
+      return h('div', { class: 'pv-subj' + (on ? ' on' : ''), style: '--subj:' + SUBJ_COLORS[Math.max(order.indexOf(subj.key), 0) % SUBJ_COLORS.length] },
         h('button', {
           class: 'name', type: 'button', 'aria-current': on ? 'true' : 'false',
           onclick: () => select((subj.courses.find((c) => c.code === P.last[subj.key]) || subj.courses[0]).code),
@@ -158,8 +185,8 @@
           return h('button', {
             class: 'sec' + (on && now.course === course ? ' on' : ''), type: 'button', style: secStyle(course),
             title: courseLine(course) + ' · ' + (course.files.length ? c.nextText : '강의자료 없음'), onclick: () => select(course.code),
-          }, h('span', { class: 'n' }, sectionLabel(course)), progressBar(c.reached, c.total, c.live),
-            c.live ? h('span', { class: 'p live-txt' }, '수업 중') : h('span', { class: 'p' }, c.pct + '%'));
+          }, h('span', { class: 'n' }, sectionLabel(course)),
+            c.live ? h('span', { class: 'p live-txt' }, '수업 중') : null);
         }));
     }) : h('p', { class: 'small muted', style: 'padding:8px' }, '"' + P.query.trim() + '"에 맞는 과목이 없어요.'));
   }
@@ -370,7 +397,52 @@
     }
   }
 
+  // ── 대시보드: 모든 과목을 카드로 ──
+
+  function dashCard(subj, color) {
+    return h('section', { class: 'dash-card', style: '--subj:' + color, 'aria-label': subj.name },
+      h('div', { class: 'dash-card-head' }, h('h3', null, subj.name), h('span', null, '분반 ' + subj.courses.length + '개')),
+      subj.courses.map((course) => {
+        const c = courseProgress(course);
+        const live = course.files.find((f) => f.status === 'live');
+        const questions = course.files.reduce((sum, f) => sum + (f.questions || 0), 0);
+        return h('div', { class: 'dash-sec' + (live ? ' live' : '') },
+          h('button', { class: 'dash-sec-main', type: 'button', title: courseLine(course) + ' 열기', onclick: () => select(course.code) },
+            h('span', { class: 'n' }, sectionLabel(course), live ? h('span', { class: 'pill live' }, '수업 중') : null, course.sample ? h('span', { class: 'pill' }, '샘플') : null),
+            h('span', { class: 's' }, '강의자료 ' + course.files.length + '개 · 질문 ' + questions + '건' + (live ? ' · 지금 ' + (live.joined || 0) + '명 입장' : '')),
+            h('span', { class: 's' }, course.files.length ? c.nextText : '강의자료를 올리면 수업을 시작할 수 있어요')),
+          live
+            ? h('a', { class: 'btn primary sm', href: '/p/' + live.code }, icon('screen', 15), '수업 화면')
+            : h('button', { class: 'btn sm', type: 'button', onclick: () => select(course.code) }, '열기'));
+      }));
+  }
+
+  function renderDash() {
+    const list = visibleSubjects();
+    const order = subjects().map((s) => s.key);
+    const files = P.courses.reduce((sum, c) => sum + c.files.length, 0);
+    const liveCount = P.courses.filter((c) => c.files.some((f) => f.status === 'live')).length;
+    mainEl.style.removeProperty('--sec');
+    clear(mainEl,
+      h('div', { class: 'pv-head' },
+        h('h2', null, '대시보드'),
+        h('div', { class: 'pv-actions' }, h('button', { class: 'btn sm', type: 'button', onclick: () => openCourseModal() }, '+ 과목 추가'))),
+      h('div', { class: 'pv-meta' },
+        h('span', null, '과목 ', h('b', null, subjects().length + '개')),
+        h('span', null, '분반 ', h('b', null, P.courses.length + '개')),
+        h('span', null, '강의자료 ', h('b', null, files + '개')),
+        h('span', null, liveCount ? h('b', { class: 'live-txt' }, '지금 수업 중 ' + liveCount + '개 분반') : '지금 수업 중인 분반 없음')),
+      list.length
+        ? h('div', { class: 'dash-grid' }, list.map((subj) => dashCard(subj, SUBJ_COLORS[Math.max(order.indexOf(subj.key), 0) % SUBJ_COLORS.length])))
+        : h('p', { class: 'muted', style: 'margin:18px 0' }, '"' + P.query.trim() + '"에 맞는 과목이 없어요.'));
+  }
+
   function renderMain() {
+    mainEl.classList.toggle('dash', P.view === 'dash');
+    if (P.view === 'dash') {
+      renderDash();
+      return;
+    }
     const now = current(visibleSubjects());
     if (!now) {
       clear(mainEl, h('p', { class: 'muted' }, '찾는 과목이 없어요. 검색어를 지우거나 왼쪽의 "+ 과목 추가"로 과목을 추가해 주세요.'));
@@ -391,7 +463,7 @@
           onclick: () => openQrModal({ joinCode: course.code, courseName: course.courseName, section: course.section }),
         }, icon('qr', 16), 'QR'),
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
-        course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': courseLine(course) + ' 강의 삭제', onclick: () => removeCourse(course) }, icon('trash', 16)))),
+        course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': '삭제: 분반만 지울지 강의 전체를 지울지 고르기', title: '삭제', onclick: () => openRemoveModal(subj, course) }, icon('trash', 16)))),
       P.secAdd ? secForm : null,
       courseMetaLine(course),
       course.files.length ? weekView(course, subj) : null,
@@ -410,7 +482,9 @@
   const subjListEl = h('div', { class: 'pv-subjects' });
   const mainEl = h('div', { class: 'card pv-main' });
   // 과목 찾기와 과목 목록은 화면 왼쪽 사이드바에 둔다 (좁은 화면에서는 맨 위로 올라간다)
+  const dashButton = h('button', { class: 'side-dash', type: 'button', onclick: () => showDash() }, icon('chart', 16), '대시보드');
   document.getElementById('side').append(h('div', { class: 'inner' },
+    dashButton,
     h('div', { class: 'side-title' }, '내 과목'),
     searchInput,
     subjListEl,
@@ -456,17 +530,46 @@
     }
   }
 
-  async function removeCourse(course) {
+  /** 강의(분반) 여러 개를 차례로 지운다. 하나라도 실패하면 거기서 멈추고 알린다. */
+  async function removeCourses(courses, doneText) {
     if (P.busy) return;
-    const n = course.files.length;
-    if (!confirm('"' + courseLine(course) + '" 강의' + (n ? '와 그 안의 강의자료 ' + n + '개, 질문 기록을 모두' : '를') + ' 삭제할까요? 되돌릴 수 없어요.')) return;
+    let removed = 0;
     try {
-      await api('/api/courses/' + course.code, { method: 'DELETE' });
-      toast('삭제했어요.');
-      loadList();
+      for (const course of courses) {
+        await api('/api/courses/' + course.code, { method: 'DELETE' });
+        removed++;
+      }
+      toast(doneText);
     } catch (err) {
-      toast(err.message, 'error');
+      toast((removed ? removed + '개 분반은 삭제했고, 나머지는 삭제하지 못했어요. ' : '') + err.message, 'error');
     }
+    loadList();
+  }
+
+  /** 쓰레기통: 이 분반만 지울지, 과목(강의)의 분반을 모두 지울지 고른다. 고른 뒤 한 번 더 확인한다. */
+  function openRemoveModal(subj, course) {
+    if (P.busy) return;
+    const all = subj.courses.filter((c) => !c.sample); // 샘플 분반은 지울 수 없다
+    const kept = subj.courses.length - all.length;
+    const fileCount = (list) => list.reduce((sum, c) => sum + c.files.length, 0);
+    const liveIn = (list) => list.some((c) => c.files.some((f) => f.status === 'live'));
+    modal('무엇을 삭제할까요?', (box, close) => {
+      const choose = async (title, message, okLabel, targets, doneText) => {
+        close();
+        if (await confirmBox(title, message + (liveIn(targets) ? ' 지금 수업 중인 분반이 있어요. 삭제하면 그 수업도 끝나요.' : '') + ' 되돌릴 수 없어요.', okLabel, true)) removeCourses(targets, doneText);
+      };
+      const choice = (title, desc, onclick) => h('button', { class: 'del-choice', type: 'button', onclick },
+        h('span', { class: 'ic' }, icon('trash', 18)), h('span', { class: 'tx' }, h('b', null, title), h('span', null, desc)), icon('right', 16));
+      CH.add(box, [ // null(샘플 안내가 없을 때)은 건너뛴다
+        h('p', { class: 'small muted', style: 'margin-bottom:12px' }, '삭제하면 그 안의 강의자료와 질문 기록도 함께 지워져요.'),
+        h('div', { class: 'del-choices' },
+          choice('이 분반만 삭제', courseLine(course) + ' · 강의자료 ' + course.files.length + '개',
+            () => choose('분반 삭제', '"' + courseLine(course) + '" 분반과 강의자료 ' + course.files.length + '개, 질문 기록을 삭제할까요?', '분반 삭제', [course], '분반을 삭제했어요.')),
+          choice('강의 전체 삭제', subj.name + ' · 분반 ' + all.length + '개(' + all.map(sectionLabel).join(', ') + ') · 강의자료 ' + fileCount(all) + '개',
+            () => choose('강의 전체 삭제', '"' + subj.name + '" 강의의 분반 ' + all.length + '개(' + all.map(sectionLabel).join(', ') + ')와 강의자료 ' + fileCount(all) + '개, 질문 기록을 모두 삭제할까요?', '강의 전체 삭제', all, '강의를 삭제했어요.'))),
+        kept ? h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '샘플 분반은 삭제되지 않고 남아요.') : null,
+        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:16px' }, h('button', { class: 'btn', type: 'button', onclick: close }, '취소'))]);
+    });
   }
 
   /** "+ 과목 추가"를 누르면 뜨는 창: 과목명과 첫 분반을 적는다 */

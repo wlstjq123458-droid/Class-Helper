@@ -34,11 +34,16 @@
   // ───────────────────────── 데이터 ─────────────────────────
 
   function applyDash(dash) {
+    P.skew = (dash.now || Date.now()) - Date.now(); // 서버 시계와의 차이 (문제의 남은 시간 계산용)
+    dash = Object.assign({}, dash, { now: 0 }); // 시각만 바뀐 것으로는 화면을 다시 그리지 않는다
     P.dash = dash;
+    // QR 에는 이번 수업의 입장권이 들어간다. 수업을 시작할 때마다 바뀌고, 수업 중이 아니면 QR 이 없다.
+    P.joinUrl = dash.pass ? (P.joinBase || location.origin) + '/j/' + dash.pass : null;
     const sig = JSON.stringify(dash);
     if (sig === P.sig) return;
     P.sig = sig;
     render();
+    if (quizUi && quizUi.draw) quizUi.draw();
   }
 
   async function poll() {
@@ -101,7 +106,7 @@
         if (data) moveSlide(next);
       });
       box.append(
-        h('p', null, '수업 시작을 누르기 전에는 학생들이 입장만 할 수 있고 질문은 할 수 없어요.'),
+        h('p', null, '수업 시작을 누르면 이번 수업의 QR 코드가 만들어지고, 그때부터 학생이 입장해서 질문할 수 있어요.'),
         h('p', { class: 'small muted', style: 'margin-top:6px' }, '수업 전에 자료를 미리 넘겨 보는 중이라면 시작하지 않고 넘길 수 있어요. 이 경우 이 알림은 화면을 새로 고칠 때까지 다시 뜨지 않아요.'),
         h('div', { class: 'row wrap', style: 'margin-top:14px' },
           startBtn,
@@ -186,7 +191,7 @@
     if (P.overlay) {
       if (P.joinUrl) {
         overlays.push(h('button', { class: 'ov ov-qr', title: 'QR 크게 보기', 'aria-label': 'QR 코드 크게 보기', onclick: () => openQrModal(d.lecture) },
-          qrSvg(P.joinUrl), h('span', null, d.lecture.joinCode), h('span', { class: 'n' }, d.joined + '명 입장')));
+          qrSvg(P.joinUrl), h('span', null, d.pass), h('span', { class: 'n' }, d.joined + '명 입장')));
       }
       if (questionText) overlays.push(h('div', { class: 'ov ov-badge' }, questionText));
     }
@@ -209,7 +214,7 @@
       // #30 QR 겹쳐 보기를 켜면 같은 질문 수가 슬라이드 위에 보이므로 아래에는 한 번만
       questionText && !P.overlay ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
       d.session.status === 'idle'
-        ? h('p', { class: 'notice-bar warn', style: 'flex-basis:100%;margin-top:4px' }, '수업 시작 전이에요. 학생들은 입장만 할 수 있고, 오른쪽 위의 "수업 시작"을 눌러야 질문할 수 있어요.')
+        ? h('p', { class: 'notice-bar warn', style: 'flex-basis:100%;margin-top:4px' }, '수업 시작 전이에요. 오른쪽 위의 "수업 시작"을 누르면 이번 수업의 QR 코드가 만들어지고, 학생이 입장해서 질문할 수 있어요.')
         : null,
       lastClassNote(d, no));
   }
@@ -280,7 +285,7 @@
       setTimeout(() => ta.focus(), 0);
       return box;
     }
-    box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : 'AI 답변' + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
+    box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : (c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
     box.append(h('div', null, c.answer ? c.answer.text : c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 직접 답변을 적어 고정할 수 있어요.'));
     if (c.detail) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '풀어 쓴 설명 ("아직 모르겠어요"를 누른 학생에게 보임)'), h('div', null, c.detail.text));
     if (c.variants.length) {
@@ -470,7 +475,151 @@
       class: 'tab' + (P.tab === id ? ' on' : ''), role: 'tab', 'aria-selected': P.tab === id ? 'true' : 'false',
       onclick: () => { P.tab = id; render(); },
     }, icon(ic, 16), ' ' + label);
-    clear(els.tabs, tab('present', '발표 모드', 'screen'), tab('report', '리포트', 'chart'));
+    // 수업 도구: 문제 내기, 타이머, 계산기
+    const openQuizNow = (d.quizzes || []).some((q) => q.status === 'open');
+    clear(els.tabs, tab('present', '발표 모드', 'screen'), tab('report', '리포트', 'chart'),
+      h('span', { class: 'spacer' }),
+      h('div', { class: 'p-tools', role: 'group', 'aria-label': '수업 도구' },
+        h('button', { class: 'btn sm' + (openQuizNow ? ' on' : ''), type: 'button', onclick: openQuiz }, icon('quiz', 16), openQuizNow ? '문제 받는 중' : '문제 내기'),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => CH.tools.timer() }, icon('clock', 16), '타이머'),
+        h('button', { class: 'btn sm', type: 'button', onclick: () => CH.tools.calculator() }, icon('calc', 16), '계산기')));
+  }
+
+  // ───────────────────────── 객관식 문제 ─────────────────────────
+  // 교수가 문제를 내면 학생 화면에 바로 뜬다. 여기에는 보기별 인원만 보이고, 누가 골랐는지는 보이지 않는다.
+
+  const MARKS = ['①', '②', '③', '④', '⑤'];
+  const clockText = (seconds) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  /** 받는 중인 문제의 남은 시간(초). 제한 시간이 없거나 마감됐으면 null */
+  const quizLeft = (q) => (q.status === 'open' && q.endsAt ? Math.max(0, Math.ceil((q.endsAt - (Date.now() + (P.skew || 0))) / 1000)) : null);
+  let quizUi = null; // 열려 있는 문제 창
+
+  async function quizPost(path, body) {
+    try {
+      applyDash(await api(base + path, { method: 'POST', body }));
+      return true;
+    } catch (err) {
+      toast(err.message, 'error');
+      return false;
+    }
+  }
+
+  function openQuiz() {
+    if (quizUi) return;
+    const ui = { mode: 'view', sel: null, tick: null, draw: null };
+    const ticker = setInterval(() => { if (ui.tick) ui.tick(); }, 500);
+    CH.modal('객관식 문제', (box) => {
+      box.classList.add('quiz-modal');
+      const body = h('div', { class: 'quiz-body' });
+      box.append(body);
+
+      const drawForm = () => {
+        ui.mode = 'form';
+        ui.tick = null;
+        const live = P.dash.session.status === 'live';
+        const text = h('textarea', { class: 'input', rows: '2', maxlength: '200', 'aria-label': '문제', placeholder: '예) 가장 나중에 넣은 자료가 먼저 나오는 구조는?' });
+        const rows = h('div', { class: 'quiz-form-rows' });
+        const options = [];
+        const addButton = h('button', { class: 'btn ghost sm', type: 'button' }, '+ 보기 추가');
+        const addRow = () => {
+          const i = options.length;
+          const input = h('input', { class: 'input', maxlength: '80', 'aria-label': '보기 ' + (i + 1), placeholder: '보기 ' + (i + 1) });
+          const radio = h('input', { type: 'radio', name: 'quiz-correct', value: String(i), 'aria-label': '보기 ' + (i + 1) + '을 정답으로' });
+          options.push({ input, radio });
+          rows.append(h('div', { class: 'quiz-form-row' }, h('span', { class: 'm' }, MARKS[i]), input, h('label', { class: 'pick', title: '정답으로 표시' }, radio, '정답')));
+          addButton.hidden = options.length >= 5;
+        };
+        for (let i = 0; i < 4; i++) addRow();
+        addButton.onclick = () => { addRow(); options[options.length - 1].input.focus(); };
+        const none = h('input', { type: 'radio', name: 'quiz-correct', value: '', checked: true });
+        const seconds = h('select', { class: 'input', 'aria-label': '제한 시간' },
+          [[0, '제한 시간 없음'], [30, '30초'], [60, '1분'], [120, '2분'], [180, '3분'], [300, '5분']].map(([v, t]) => h('option', { value: String(v) }, t)));
+        const submit = h('button', { class: 'btn primary', type: 'submit', disabled: !live }, icon('send', 16), '학생에게 문제 내기');
+        const form = h('form', { class: 'quiz-form', novalidate: true },
+          live ? null : h('p', { class: 'notice-bar warn' }, '수업을 시작한 뒤에 문제를 낼 수 있어요.'),
+          h('label', { class: 'field' }, h('span', null, '문제'), text),
+          h('div', { class: 'field' }, h('span', null, '보기 (2~5개 · 비워 둔 칸은 빠져요)'), rows, addButton),
+          h('label', { class: 'quiz-none' }, none, '정답 없음 (의견을 묻는 설문)'),
+          h('label', { class: 'field' }, h('span', null, '제한 시간'), seconds),
+          h('p', { class: 'tiny muted' }, '받는 동안 학생에게는 다른 학생의 선택과 정답이 보이지 않아요. 누가 무엇을 골랐는지는 교수 화면에도 나오지 않아요.'),
+          h('div', { class: 'row', style: 'justify-content:flex-end' },
+            (P.dash.quizzes || []).length ? h('button', { class: 'btn', type: 'button', onclick: () => drawView() }, '낸 문제 보기') : null,
+            submit));
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const picked = options.findIndex((o) => o.radio.checked);
+          submit.disabled = true;
+          const ok = await quizPost('/quizzes', { text: text.value, options: options.map((o) => o.input.value), correct: picked >= 0 ? picked : null, seconds: Number(seconds.value) });
+          if (ok) {
+            ui.sel = null;
+            toast('학생 화면에 문제를 냈어요.');
+            drawView();
+          } else {
+            submit.disabled = false;
+          }
+        });
+        clear(body, form);
+        setTimeout(() => text.focus(), 0);
+      };
+
+      const drawView = () => {
+        const list = P.dash.quizzes || [];
+        if (!list.length) return drawForm();
+        ui.mode = 'view';
+        const q = list.find((x) => x.id === ui.sel) || list.find((x) => x.status === 'open') || list[list.length - 1];
+        const total = q.answered;
+        const leftEl = h('b', { class: 'quiz-left' });
+        ui.tick = () => {
+          const s = quizLeft(q);
+          leftEl.textContent = s == null ? '' : '남은 시간 ' + clockText(s);
+        };
+        ui.tick();
+        const act = async (action) => { await quizPost('/quizzes/' + q.id, { action }); };
+        clear(body,
+          h('div', { class: 'quiz-status' },
+            q.status === 'open' ? h('span', { class: 'pill live' }, '받는 중') : h('span', { class: 'pill ended' }, '마감'),
+            h('span', null, '응답 ', h('b', null, total + '명'), ' / 입장 ' + P.dash.joined + '명'),
+            leftEl),
+          h('p', { class: 'quiz-q' }, q.text),
+          h('div', { class: 'quiz-rows' }, q.options.map((o, i) => {
+            const pct = total ? Math.round((q.counts[i] / total) * 100) : 0;
+            return h('div', { class: 'quiz-row' + (q.correct === i ? ' correct' : '') },
+              h('span', { class: 'm' }, MARKS[i]),
+              h('span', { class: 't' }, o, q.correct === i ? h('span', { class: 'ok' }, icon('check', 13), '정답') : null),
+              h('span', { class: 'n' }, q.counts[i] + '명 · ' + pct + '%'),
+              h('span', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })));
+          })),
+          h('p', { class: 'small muted' }, q.correct == null ? '정답이 없는 문제(설문)예요.' : q.revealed ? '정답을 학생 화면에 공개했어요.' : '정답은 아직 학생에게 보이지 않아요. "정답 공개"를 누르면 마감되고 학생 화면에 정답이 보여요.'),
+          h('div', { class: 'row wrap quiz-actions' },
+            q.status === 'open' ? h('button', { class: 'btn danger', type: 'button', onclick: () => act('close') }, icon('stop', 16), '마감하기') : null,
+            q.correct != null && !q.revealed ? h('button', { class: 'btn', type: 'button', onclick: () => act('reveal') }, icon('check', 16), '정답 공개') : null,
+            h('span', { class: 'spacer' }),
+            h('button', {
+              class: 'btn ghost', type: 'button',
+              onclick: async () => {
+                if (await CH.confirmBox('문제 삭제', '이 문제와 응답 결과를 삭제할까요? 되돌릴 수 없어요.', '삭제', true)) {
+                  ui.sel = null;
+                  act('delete');
+                }
+              },
+            }, icon('trash', 16), '삭제'),
+            h('button', { class: 'btn primary', type: 'button', onclick: () => drawForm() }, '새 문제 내기')),
+          list.length > 1 ? h('div', { class: 'quiz-history' },
+            h('div', { class: 'section-label' }, '이 자료에서 낸 문제 ' + list.length + '개'),
+            list.slice().reverse().map((x) => h('button', {
+              class: 'quiz-hist' + (x.id === q.id ? ' on' : ''), type: 'button', onclick: () => { ui.sel = x.id; drawView(); },
+            }, h('span', { class: 't' }, x.text), h('span', { class: 'n' }, (x.status === 'open' ? '받는 중 · ' : '') + '응답 ' + x.answered + '명')))) : null);
+        return null;
+      };
+
+      // 새 응답이 들어오면(2초마다 읽는 데이터가 바뀌면) 결과를 다시 그린다. 문제를 적는 중에는 건드리지 않는다.
+      ui.draw = () => { if (ui.mode === 'view') drawView(); };
+      drawView();
+    }, () => {
+      clearInterval(ticker);
+      quizUi = null;
+    });
+    quizUi = ui;
   }
 
   /** #29 수업 종료 전에 한 번 묻는다 (잘못 누르면 학생의 질문 입력이 바로 잠긴다) */
@@ -489,7 +638,7 @@
   }
 
   /**
-   * 수업이 끝난 뒤 보는 "많이 나온 질문" 큰 화면.
+   * 수업이 끝난 뒤 보는 "많이 나온 질문" 창. 화면 가운데에 화면의 60%쯤 크기로 뜬다.
    * 상위 4개는 질문과 답변을 한 번에 보여 주고, 나머지는 오른쪽 목록으로 둔다 (누르면 답변이 펼쳐진다).
    * 순서: 같이 궁금해한 학생 수 → 아직 모르는 학생 수 → 먼저 나온 순
    */
@@ -513,7 +662,7 @@
         return h('div', { class: 'rv-answer none' }, c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 수업 화면에서 직접 답변을 적어 줄 수 있어요.');
       }
       return h('div', { class: 'rv-answer' },
-        h('div', { class: 'lbl' }, (c.answer.engine === 'professor' ? '교수 답변' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((no) => 'p.' + no).join(', ') : '')),
+        h('div', { class: 'lbl' }, (c.answer.engine === 'professor' ? '교수 답변' : c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((no) => 'p.' + no).join(', ') : '')),
         h('div', { class: 'txt' }, c.answer.text));
     };
 
@@ -525,6 +674,13 @@
     const onKey = (e) => {
       if (e.key === 'Escape') close();
     };
+    // 창 바깥(어두운 곳)을 눌러도 닫힌다
+    back.addEventListener('click', (e) => {
+      if (e.target === back) close();
+    });
+    // 질문이 한두 가지뿐이면 창 높이를 내용에 맞춘다 (빈 곳이 크게 남지 않게)
+    const win = h('div', { class: 'rv-win' + (top.length <= 2 && !rest.length ? ' fit' : '') });
+    back.append(win);
 
     const restList = h('div', { class: 'rv-list' });
     const drawRest = () => clear(restList, rest.map((c, i) => {
@@ -540,7 +696,7 @@
         open ? h('div', { class: 'rv-item-body' }, h('div', { class: 'row wrap', style: 'margin-bottom:6px' }, h('span', { class: 'page-tag' }, 'p.' + c.slideNo), state(c)), answerOf(c)) : null);
     }));
 
-    CH.add(back, [
+    CH.add(win, [
       h('header', { class: 'rv-head' },
         h('div', null,
           h('h2', null, '이번 수업에서 많이 나온 질문'),
@@ -631,9 +787,9 @@
       P.slides = slideData.slides;
       try {
         const bases = await baseUrls();
-        P.joinUrl = bases.list[0].url + '/j/' + dash.lecture.joinCode;
+        P.joinBase = bases.list[0].url;
       } catch (e) {
-        P.joinUrl = location.origin + '/j/' + dash.lecture.joinCode;
+        P.joinBase = location.origin;
       }
       applyDash(dash);
       setInterval(poll, 2000);

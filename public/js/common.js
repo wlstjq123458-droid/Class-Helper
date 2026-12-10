@@ -29,6 +29,9 @@
     trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     screen: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
     chart: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+    clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/>',
+    calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7.5h7M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/>',
+    quiz: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><path d="m3 18 1.2 1.2L6.4 17"/>',
   };
 
   function icon(name, size) {
@@ -108,6 +111,7 @@
       }
       const err = new Error((data && data.message) || '요청이 실패했어요 (' + res.status + ')');
       err.status = res.status;
+      err.reason = (data && data.reason) || null; // 입장이 거절된 까닭 (지난 수업의 QR 등)
       throw err;
     }
     return data;
@@ -289,6 +293,18 @@
     });
   }
 
+  /**
+   * 이 강의(과목·분반)의 이번 수업 입장권. QR 과 입장 코드에 들어간다. 수업을 시작할 때마다 새로 만들어진다.
+   *   문자열: 지금 수업 중이고 그 수업의 입장권 / null: 수업 중이 아님 / false: 볼 수 없음(교수 화면이 아님)
+   * 교수만 읽을 수 있다. (학생 화면에서 불러도 로그인 화면으로 넘기지 않도록 api() 를 쓰지 않는다)
+   */
+  async function coursePass(courseCode) {
+    const res = await fetch('/api/courses/' + encodeURIComponent(courseCode) + '/pass', { credentials: 'same-origin', cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) return false;
+    if (!res.ok) throw new Error('입장 코드를 읽지 못했어요');
+    return (await res.json()).pass || null;
+  }
+
   /** "QR 코드 확인" 창 */
   async function openQrModal(lec) {
     let bases;
@@ -302,11 +318,28 @@
       const qrBox = h('div', { class: 'qr-box' });
       const urlBox = h('div', { class: 'qr-url' });
       let current = bases.list[0].url;
-      const joinCode = lec.joinCode || lec.code; // 강의(과목·분반)의 입장 코드. 자료가 바뀌어도 QR 은 그대로다
+      const joinCode = lec.joinCode || lec.code; // 강의(과목·분반) 코드. QR 에는 이 코드가 아니라 수업마다 새로 만드는 입장권이 들어간다
+      let pass; // 이번 수업의 입장권 (coursePass 의 값). 아직 읽기 전에는 undefined
+      const codeText = h('b', null, '–');
+      const openLink = h('a', { class: 'btn primary', style: 'flex:1', href: '/j/' + joinCode, target: '_blank', rel: 'noopener' }, '이 기기에서 학생 화면 열기');
+      const copyButton = h('button', { class: 'btn', disabled: true, onclick: async () => toast((await copyText(current + '/j/' + pass)) ? '주소를 복사했어요' : '복사하지 못했어요') }, icon('copy'), '주소 복사');
       const draw = () => {
-        const url = current + '/j/' + joinCode;
-        clear(qrBox, qrSvg(url));
-        clear(urlBox, url);
+        const ready = typeof pass === 'string';
+        qrBox.classList.toggle('wait', !ready);
+        copyButton.disabled = !ready;
+        codeText.textContent = ready ? pass : '–';
+        openLink.href = '/j/' + (ready ? pass : joinCode);
+        if (ready) {
+          const url = current + '/j/' + pass;
+          clear(qrBox, qrSvg(url));
+          clear(urlBox, url);
+        } else if (pass !== undefined) {
+          clear(qrBox, h('div', { class: 'qr-wait' },
+            icon('qr', 30),
+            h('b', null, pass === false ? 'QR 코드는 교수님 화면에 떠요' : '수업을 시작하면 QR 코드가 만들어져요'),
+            h('span', null, '수업마다 새 QR이에요. 지난 수업의 QR로는 들어올 수 없어요.')));
+          clear(urlBox, pass === false ? '수업이 시작되면 교수님 화면의 QR 코드를 찍어 주세요.' : '아직 수업 전이에요.');
+        }
       };
       // 지금 입장한 학생 수. QR 을 띄워 둔 동안 2초마다 새로 읽어서, 학생이 들어오는 것이 바로 보인다.
       const joinedNum = h('b', null, '–');
@@ -316,6 +349,16 @@
       const readJoined = async () => {
         if (!box.isConnected) return clearInterval(timer); // 창을 닫으면 멈춘다
         if (document.hidden) return null;
+        try {
+          // 수업을 시작하거나 다시 시작하면 입장권이 바뀐다: 창을 띄워 둔 채로도 QR 이 따라 바뀐다
+          const next = await coursePass(joinCode);
+          if (next !== pass) {
+            pass = next;
+            draw();
+          }
+        } catch (e) {
+          // 다음 주기에 다시 읽는다
+        }
         try {
           // 입장 코드가 지금 가리키는 강의자료(수업 중인 자료)의 인원을 센다
           const { lectureCode } = await api('/api/enter/' + joinCode);
@@ -357,15 +400,12 @@
             : bases.info.student && bases.info.student.loginEnabled ? '휴대폰 카메라로 찍고 학생 계정으로 로그인하면 바로 입장해요.'
               : '휴대폰 카메라로 찍으면 설치 없이 바로 입장해요.')),
         qrBox,
-        h('div', { class: 'qr-meta' }, h('div', { class: 'qr-code-line' }, '입장 코드', h('b', null, joinCode)), joinedLine),
-        h('div', { class: 'row', style: 'margin-top:12px' },
-          h('a', { class: 'btn primary', style: 'flex:1', href: '/j/' + joinCode, target: '_blank', rel: 'noopener' }, '이 기기에서 학생 화면 열기'),
-          h('button', { class: 'btn', onclick: async () => toast((await copyText(current + '/j/' + joinCode)) ? '주소를 복사했어요' : '복사하지 못했어요') }, icon('copy'), '주소 복사')),
+        h('div', { class: 'qr-meta' }, h('div', { class: 'qr-code-line' }, '입장 코드', codeText), joinedLine),
+        h('div', { class: 'row', style: 'margin-top:12px' }, openLink, copyButton),
         more,
       );
-      draw();
     });
   }
 
-  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, videoModal, openQrModal, engineBadge, confirmBox };
+  window.CH = { h, add, clear, icon, api, randomId, toast, copyText, downloadText, qrSvg, baseUrls, courseLine, lectureLine, statusPill, STATUS_TEXT, modal, videoModal, openQrModal, coursePass, engineBadge, confirmBox };
 })();

@@ -8,6 +8,8 @@
   // 교수님이 다른 자료로 수업을 시작하면 그 자료로 넘어간다(switchTo). 질문은 자료마다 따로 보관된다.
   const entryCode = (location.pathname.split('/')[2] || '').toUpperCase();
   let code = entryCode;
+  let courseCode = null; // 강의(과목·분반) 코드. 주소의 코드는 수업마다 바뀌는 입장권일 수 있다
+  let gated = false; // 입장할 수 없다는 안내 화면을 보여 주는 중
   let base = '/api/lectures/' + code;
 
   // 기기 식별값. 입장할 때 학번·이름과 함께 한 번 보내고, 그 뒤 질문에는 이 값만 붙는다.
@@ -49,11 +51,13 @@
   const sameIdentity = (x, y) => Boolean(x && y && x.studentNo === y.studentNo && x.name === y.name);
   /** #10 첫 화면의 "최근 들어간 수업" 목록용. 입장 코드와 수업 이름만 남긴다 (학번·이름·기기 식별값은 넣지 않는다) */
   function rememberRecent(lec) {
-    if (!lec || !/^[A-Z0-9]{4,8}$/.test(entryCode)) return;
+    // 수업마다 바뀌는 입장권이 아니라 강의(과목·분반) 코드를 남긴다: 나중에 복습노트를 보러 올 때 쓴다
+    const recentCode = courseCode || entryCode;
+    if (!lec || !/^[A-Z0-9]{4,8}$/.test(recentCode)) return;
     try {
       const title = courseLine(lec) + ' · ' + lectureLine(lec);
       const old = JSON.parse(localStorage.getItem('ch_recent') || '[]');
-      const list = [{ code: entryCode, title }].concat((Array.isArray(old) ? old : []).filter((x) => x && x.code !== entryCode)).slice(0, 4);
+      const list = [{ code: recentCode, title }].concat((Array.isArray(old) ? old : []).filter((x) => x && x.code !== recentCode)).slice(0, 4);
       localStorage.setItem('ch_recent', JSON.stringify(list));
     } catch (e) { /* 기억하지 못해도 입장에는 지장이 없다 */ }
   }
@@ -108,7 +112,14 @@
       toast('수업이 끝났어요. 복습노트가 준비됐어요.');
       if (S.tab !== 'note') S.noteDot = true;
     }
-    const sig = JSON.stringify([st.session, st.joined, st.clusters, st.thread]);
+    skew = (st.now || Date.now()) - Date.now();
+    const quizBefore = S.quizSeen;
+    S.quizSeen = st.quiz ? st.quiz.id + ':' + st.quiz.status : null;
+    if (st.quiz && st.quiz.status === 'open' && quizBefore !== S.quizSeen) {
+      toast('교수님이 문제를 냈어요.');
+      if (els.main) els.main.scrollTop = 0;
+    }
+    const sig = JSON.stringify([st.session, st.joined, st.clusters, st.thread, st.quiz]);
     if (sig === S.sig) return;
     S.sig = sig;
     render();
@@ -117,7 +128,7 @@
 
   let hiddenTicks = 0;
   async function poll() {
-    if (S.sending) return;
+    if (S.sending || gated) return;
     // 화면이 가려져 있어도 가끔은 확인한다 (교수 화면의 "입장 인원"에서 빠지지 않도록). 보일 때는 2초마다.
     if (document.hidden && ++hiddenTicks % 4 !== 0) return;
     if (!document.hidden) hiddenTicks = 0;
@@ -157,7 +168,8 @@
     const remembered = savedIdentity();
     const known = ACCOUNT ? null : tabIdentity() || (remembered && remembered.deviceId === deviceId ? remembered : null);
     if (known && !sameIdentity(known, identity)) newDevice();
-    const send = () => api(base + '/join', { method: 'POST', body: { deviceId, studentNo: identity.studentNo, name: identity.name } });
+    // pass: 주소(QR)에 들어 있던 이번 수업의 입장권. 서버가 지금 수업의 것인지 확인한다.
+    const send = () => api(base + '/join', { method: 'POST', body: { deviceId, studentNo: identity.studentNo, name: identity.name, pass: entryCode } });
     try {
       let st;
       try {
@@ -178,7 +190,9 @@
       if (silent === true) toast('수업이 새로 시작되어 다시 입장했어요.');
       return true;
     } catch (err) {
-      toast(err.message, 'error');
+      // 지난 수업의 QR 이거나 수업 중이 아님: 입장 화면 대신 까닭과 입장 코드 칸을 보여 준다
+      if (err.status === 403 && err.reason) renderGate({ reason: err.reason, message: err.message });
+      else toast(err.message, 'error');
       return false;
     }
   }
@@ -443,7 +457,9 @@
     box.append(h('div', { class: 'answer-head' },
       a.engine === 'professor'
         ? h('span', { class: 'prof' }, icon('check', 13), ' 교수님이 확인한 답변')
-        : 'AI 답변 · 강의자료 기반' + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
+        : (a.scope === 'followup' ? 'AI 보충 설명 · 앞선 답변에 나온 말' : 'AI 답변 · 강의자료 기반') + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
+    // 강의자료에 없는 말을 앞선 답변을 바탕으로 풀이한 것: 수업 범위 밖일 수 있다고 알린다
+    if (a.scope === 'followup' && a.engine !== 'professor') box.append(h('div', { class: 'answer-scope' }, '강의자료에는 없는 말이라, 앞선 답변을 바탕으로 설명했어요.'));
     // 근거 슬라이드가 없는 답(교수님이 직접 적은 답 등)은 sourceChips 가 null 이라, null 을 건너뛰는 CH.add 로 붙인다
     CH.add(box, [h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a')]);
 
@@ -574,10 +590,34 @@
       if (it.detail) a.append(h('div', { class: 'detail' }, h('div', { class: 'answer-head' }, '풀어 쓴 설명'), h('div', { class: 'answer-text' }, it.detail)));
       if (it.sources.length) a.append(h('div', { class: 'tiny muted', style: 'margin-top:6px' }, '근거: ' + it.sources.map((p) => 'p.' + p).join(', ')));
       box.append(a);
+      // 복습 자료: 이 질문을 이해하는 데 필요한 용어, 예시, 스스로 확인해 볼 질문
+      const s = it.study;
+      if (s) {
+        box.append(h('div', { class: 'study' },
+          s.terms.length ? h('div', { class: 'study-part term' }, h('div', { class: 'lbl' }, '용어'), s.terms.map((t) => h('p', null, h('b', null, t.term), ' ' + t.meaning))) : null,
+          s.examples.length ? h('div', { class: 'study-part example' }, h('div', { class: 'lbl' }, '예시'), s.examples.map((x) => h('p', null, x))) : null,
+          s.check ? h('div', { class: 'study-part check' }, h('div', { class: 'lbl' }, '스스로 확인'), h('p', null, s.check)) : null));
+      }
     } else {
       box.append(h('div', { class: 'meta', style: 'margin-top:6px' }, it.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에 없는 내용이라 교수님께 전달됐어요.'));
     }
     return box;
+  }
+
+  /** 복습노트를 이미지나 PDF 파일로 저장한다 (이 기기 안에서 만든다) */
+  async function saveNoteFile(kind) {
+    if (S.noteSaving || !S.note) return;
+    S.noteSaving = kind;
+    render();
+    try {
+      const done = await (kind === 'pdf' ? CH.noteFile.savePdf(S.note) : CH.noteFile.savePng(S.note));
+      if (done === 'saved') toast(kind === 'pdf' ? 'PDF 파일로 저장했어요.' : '이미지로 저장했어요.');
+    } catch (err) {
+      toast('파일을 만들지 못했어요. 텍스트 복사를 써 주세요.', 'error');
+    } finally {
+      S.noteSaving = null;
+      render();
+    }
   }
 
   function renderNote() {
@@ -591,9 +631,14 @@
       h('h2', null, (lec.week ? lec.week + '주차 ' : '') + '나의 복습노트'),
       h('p', { class: 'small', style: 'font-weight:600' }, lec.title),
       h('p', { class: 'small muted' }, n.ready ? '수업이 끝나 복습노트가 완성됐어요.' : '수업이 끝나면 최종본이 돼요. 지금까지의 내용을 미리 볼 수 있어요.')));
-    out.push(h('div', { class: 'row' },
+    out.push(h('div', { class: 'row wrap note-save' },
+      h('button', { class: 'btn sm primary', disabled: Boolean(S.noteSaving), onclick: () => saveNoteFile('pdf') }, icon('download', 15), S.noteSaving === 'pdf' ? '만드는 중…' : 'PDF로 저장'),
+      h('button', { class: 'btn sm', disabled: Boolean(S.noteSaving), onclick: () => saveNoteFile('png') }, icon('download', 15), S.noteSaving === 'png' ? '만드는 중…' : '이미지로 저장'),
       h('button', { class: 'btn sm', onclick: async () => toast((await copyText(n.text)) ? '복습노트를 복사했어요.' : '복사하지 못했어요.') }, icon('copy', 15), '텍스트 복사'),
-      h('button', { class: 'btn sm', onclick: () => downloadText('복습노트_' + lec.courseName + (lec.week ? '_' + lec.week + '주차' : '') + '.txt', n.text) }, icon('download', 15), '파일로 저장')));
+      h('button', { class: 'btn sm', onclick: () => downloadText('복습노트_' + lec.courseName + (lec.week ? '_' + lec.week + '주차' : '') + '.txt', n.text) }, icon('download', 15), '글 파일로 저장')));
+    if ([...n.asked, ...n.joined, ...n.classTop].some((i) => i.study)) {
+      out.push(h('p', { class: 'tiny muted' }, n.studyBy === 'claude' ? '질문마다 AI가 정리한 용어·예시가 붙어 있어요. PDF나 이미지로 저장해 두고 복습하세요.' : '질문마다 강의자료에서 뽑은 용어·예시가 붙어 있어요. PDF나 이미지로 저장해 두고 복습하세요.'));
+    }
     out.push(h('div', { class: 'note-guide' }, h('b', { class: 'tiny', style: 'display:block;margin-bottom:2px' }, n.guide.by === 'claude' ? 'AI 복습 안내' : '복습 안내'), n.guide.text));
     const section = (title, items) => {
       if (!items.length) return;
@@ -644,6 +689,55 @@
     requestAnimationFrame(() => { els.main.scrollTop = els.main.scrollHeight; });
   }
 
+  // ───────────────────────── 교수님이 낸 객관식 문제 ─────────────────────────
+
+  const MARKS = ['①', '②', '③', '④', '⑤'];
+  let skew = 0; // 서버 시계와의 차이
+  let quizHidden = null; // 결과를 닫은 문제
+  const quizLeft = (q) => (q.status === 'open' && q.endsAt ? Math.max(0, Math.ceil((q.endsAt - (Date.now() + skew)) / 1000)) : null);
+  const leftText = (s) => '남은 시간 ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  // 남은 시간은 화면을 다시 그리지 않고 글자만 바꾼다
+  setInterval(() => {
+    const el = document.querySelector('.quiz-card [data-left]');
+    const q = S.state && S.state.quiz;
+    if (!el || !q) return;
+    const s = quizLeft(q);
+    el.textContent = s == null ? '' : leftText(s);
+  }, 500);
+
+  function quizCard() {
+    const q = S.state.quiz;
+    if (!q || q.id === quizHidden) return null;
+    if (q.status === 'open') {
+      const s = quizLeft(q);
+      const busy = S.busy.has('quiz:' + q.id);
+      return h('section', { class: 'quiz-card open', 'aria-label': '교수님의 문제' },
+        h('div', { class: 'quiz-card-head' }, h('span', { class: 'pill live' }, '교수님의 문제'), h('span', { class: 'left', 'data-left': '' }, s == null ? '' : leftText(s))),
+        h('p', { class: 'quiz-q' }, q.text),
+        h('div', { class: 'quiz-options' }, q.options.map((o, i) => h('button', {
+          class: 'quiz-option' + (q.mine === i ? ' on' : ''), type: 'button', disabled: busy, 'aria-pressed': q.mine === i ? 'true' : 'false',
+          onclick: () => act('quiz:' + q.id, async () => ({ state: await post('/quizzes/' + q.id + '/answer', { choice: i }) })),
+        }, h('span', { class: 'm' }, MARKS[i]), h('span', { class: 't' }, o)))),
+        h('p', { class: 'tiny muted' }, q.mine == null ? '보기를 하나 골라 주세요. 누가 무엇을 골랐는지는 교수님께도 보이지 않아요.' : '답을 보냈어요. 마감 전까지 바꿀 수 있어요.'));
+    }
+    const total = q.answered;
+    return h('section', { class: 'quiz-card closed', 'aria-label': '문제 결과' },
+      h('div', { class: 'quiz-card-head' }, h('span', { class: 'pill ended' }, '문제 결과'), h('span', { class: 'left' }, '응답 ' + total + '명'),
+        h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': '결과 닫기', onclick: () => { quizHidden = q.id; render(); } }, icon('x', 15))),
+      h('p', { class: 'quiz-q' }, q.text),
+      h('div', { class: 'quiz-rows' }, q.options.map((o, i) => {
+        const pct = total ? Math.round((q.counts[i] / total) * 100) : 0;
+        return h('div', { class: 'quiz-row' + (q.correct === i ? ' correct' : '') + (q.mine === i ? ' mine' : '') },
+          h('span', { class: 'm' }, MARKS[i]),
+          h('span', { class: 't' }, o, q.correct === i ? h('span', { class: 'ok' }, icon('check', 13), '정답') : null, q.mine === i ? h('span', { class: 'me' }, '내 답') : null),
+          h('span', { class: 'n' }, pct + '%'),
+          h('span', { class: 'bar' }, h('i', { style: 'width:' + pct + '%' })));
+      })),
+      h('p', { class: 'tiny muted' }, q.correct == null
+        ? (q.mine == null ? '답하지 않은 문제예요.' : '정답은 교수님이 공개하면 여기에 표시돼요.')
+        : q.mine == null ? '답하지 않은 문제예요.' : q.mine === q.correct ? '맞혔어요!' : '아쉽지만 정답이 아니에요. 정답은 ' + MARKS[q.correct] + '이에요.'));
+  }
+
   function render() {
     if (!S.joined || !S.state) return;
     const st = S.state;
@@ -655,8 +749,9 @@
       h('div', { class: 'title' }, courseLine(lec) + ' · ' + lectureLine(lec)),
       h('div', { class: 'sub' },
         h('span', { class: 'pill ' + (status === 'live' ? 'live' : status === 'ended' ? 'ended' : '') }, STATUS_TEXT[status]),
-        h('span', null, st.me.nickname),
+        h('span', { class: 'nick' }, st.me.nickname),
         status === 'ended' ? null : h('span', null, '· 지금 ' + st.joined + '명 입장'),
+        h('button', { class: 'tool-link', type: 'button', onclick: () => CH.tools.calculator() }, icon('calc', 13), '계산기'),
         ACCOUNT
           ? h('button', { class: 'leave', onclick: logout }, '로그아웃')
           : h('button', { class: 'leave', title: '이 기기로 다른 사람이 입장할 때 눌러 주세요', onclick: leave }, '다른 사람으로 입장')));
@@ -673,7 +768,8 @@
     clear(els.tabs, tab('ask', '질문하기', 'chat'), tab('all', '모두의 질문', 'users'), tab('note', '복습노트', 'note'));
 
     const keep = els.main.scrollTop;
-    clear(els.main, S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
+    // 교수님이 낸 문제는 어느 탭에 있든 맨 위에 보인다
+    clear(els.main, quizCard(), S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
     els.main.scrollTop = keep;
     els.composer.hidden = S.tab === 'note';
     renderSuggest();
@@ -732,6 +828,36 @@
       h('span', { class: 'small muted', style: 'margin-left:8px' }, '지금 ' + S.state.joined + '명 입장'));
   }
 
+  /** 입장할 수 없을 때: 까닭을 알리고, 교수님 화면에 보이는 이번 수업의 입장 코드를 넣을 수 있게 한다 */
+  function renderGate(gate) {
+    gated = true;
+    S.joined = false;
+    const lec = S.state && S.state.lecture;
+    const title = gate.reason === 'not_started' ? '아직 수업 전이에요' : gate.reason === 'ended' ? '끝난 수업이에요' : '이번 수업의 QR 코드가 필요해요';
+    const input = h('input', { class: 'input mono', maxlength: '8', autocomplete: 'off', autocapitalize: 'characters', 'aria-label': '입장 코드', placeholder: '입장 코드', style: 'text-transform:uppercase;flex:1' });
+    const form = h('form', { class: 'row' }, input, h('button', { class: 'btn primary', type: 'submit' }, '입장'));
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const value = input.value.trim().toUpperCase();
+      if (/^[A-Z0-9]{4,8}$/.test(value)) location.href = '/j/' + value;
+      else toast('입장 코드는 영문과 숫자 4~8자예요', 'error');
+    });
+    document.title = '입장 · Class Helper';
+    clear(app, h('div', { class: 'join' },
+      h('div', { class: 'brand' }, 'Class Helper'),
+      h('div', null,
+        h('h1', null, title),
+        lec ? h('p', { class: 'muted', style: 'margin-top:4px' }, courseLine(lec) + ' · ' + lectureLine(lec)) : null),
+      h('p', { class: 'notice-bar warn' }, gate.message),
+      h('div', null,
+        h('div', { class: 'section-label', style: 'margin-bottom:6px' }, '교수님 화면에 보이는 입장 코드'),
+        form),
+      h('div', { class: 'join-points' },
+        h('div', null, icon('check', 16), 'QR 코드와 입장 코드는 수업을 시작할 때마다 새로 만들어져요.'),
+        h('div', null, icon('check', 16), '수업 중에 입장한 기기에서는 수업이 끝난 뒤에도 복습노트를 볼 수 있어요.')),
+      h('a', { class: 'btn block', href: '/' }, '첫 화면으로')));
+  }
+
   /** blank: 다른 사람이 입장하려는 경우라 앞 사람의 학번·이름을 채우지 않는다 */
   function renderJoin(blank) {
     const lec = S.state.lecture;
@@ -786,21 +912,26 @@
   async function init() {
     try {
       // 입장 코드 → 지금 보여 줄 강의자료 (수업 중인 자료, 없으면 마지막으로 수업한 자료)
-      const [entered, info] = await Promise.all([api('/api/enter/' + entryCode), api('/api/info')]);
+      const [entered, info] = await Promise.all([api('/api/enter/' + entryCode + '?deviceId=' + deviceId), api('/api/info')]);
       ACCOUNT = Boolean(info.student && info.student.loginEnabled);
       code = entered.lectureCode;
+      courseCode = entered.courseCode || null;
       base = '/api/lectures/' + code;
       const [st, slideData] = await Promise.all([api(base + '/state?deviceId=' + deviceId), api(base + '/slides')]);
       S.slides = slideData.slides;
       // 이 탭에서 입장했던 사람이 새로 고친 경우에만 바로 들어간다. 새 탭·다른 사람은 입장 화면부터 본다.
-      if (st.me && tabIdentity()) {
+      if (entered.gate && !st.me) {
+        // 지난 수업의 QR, 수업 전, 끝난 수업: 학번·이름을 받기 전에 알린다
+        S.state = st;
+        renderGate(entered.gate);
+      } else if (st.me && tabIdentity()) {
         S.joined = true;
         buildMain();
         applyState(st);
       } else if (ACCOUNT) {
         // 로그인한 계정으로 바로 입장 (학번·이름은 서버가 계정에서 가져온다)
         S.state = st;
-        if (!(await join({}, 'quiet'))) throw new Error('입장하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+        if (!(await join({}, 'quiet')) && !gated) throw new Error('입장하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
       } else {
         S.state = st;
         renderJoin();

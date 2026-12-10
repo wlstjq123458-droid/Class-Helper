@@ -83,7 +83,7 @@ async function measure(model, port) {
     const top = dash.clusters.slice().sort((a, b) => b.count - a.count)[0];
     const devices = Array.from({ length: NOTE_STUDENTS }, (_, i) => 'measuredevice' + String(i).padStart(3, '0'));
     for (const [i, deviceId] of devices.entries()) {
-      await call('POST', L + '/join', { deviceId, studentNo: '2098' + String(1000 + i), name: '측정 학생' });
+      await call('POST', L + '/join', { deviceId, studentNo: '2098' + String(1000 + i), name: '측정 학생', pass: dash.pass }); // 이번 수업의 입장 코드
       await call('POST', L + '/clusters/' + top.id + '/join', { deviceId });
     }
     await call('POST', L + '/session', { action: 'end' });

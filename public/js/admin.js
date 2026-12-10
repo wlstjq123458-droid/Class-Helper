@@ -192,7 +192,7 @@
       ].filter(Boolean).join(' ');
     }
     if (e.type === 'ai.call') {
-      const kind = { answer: '첫 답변', detail: '풀어 쓴 설명', note: '복습 안내문' }[e.kind] || e.kind;
+      const kind = { answer: '첫 답변', followup: '이전 답변 보충', detail: '풀어 쓴 설명', note: '복습 안내문', study: '복습 자료(용어·예시)' }[e.kind] || e.kind;
       const t = e.tokens || {};
       return kind + ' · ' + (e.engine === 'claude' ? 'Claude' + (e.model ? ' ' + e.model : '') : '모의 엔진') + ' · 토큰 ' + (t.total || 0) + ' (입력 ' + (t.input || 0) + ' / 출력 ' + (t.output || 0) + (t.estimated ? ', 추정' : '') + ')'
         + (e.found === false ? ' · 자료에 없다고 답함' : '') + (e.fallback ? ' · Claude 실패 후 모의 엔진: ' + e.fallback : '');
@@ -414,7 +414,7 @@
     const u = A.usage;
     if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
     const r = u.real;
-    const kinds = [['answer', '첫 답변'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문']];
+    const kinds = [['answer', '첫 답변'], ['followup', '이전 답변 보충'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문'], ['study', '복습 자료(용어·예시)']];
     const stat = (label, value, sub) => h('div', { class: 'card', style: 'flex:1;min-width:170px' },
       h('div', { class: 'small muted' }, label),
       h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),

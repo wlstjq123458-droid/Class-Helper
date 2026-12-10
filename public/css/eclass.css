@@ -141,6 +141,7 @@ a.ec-week-item:hover .t { text-decoration: underline; }
 .ec-helper-qr { width: 300px; text-align: center; }
 .ec-qr { padding: 8px; border: 1px solid var(--ec-line); border-radius: 8px; background: #fff; min-height: 284px; }
 .ec-qr svg { width: 100%; height: auto; display: block; }
+.ec-qr-wait { display: flex; align-items: center; justify-content: center; min-height: 266px; padding: 16px; text-align: center; color: #6b7780; line-height: 1.6; }
 .ec-code { margin-top: 10px; color: #55616a; }
 .ec-code b { font-family: var(--mono); font-size: 22px; letter-spacing: 0.12em; color: var(--ec-text); }
 .ec-qr-url { margin-top: 6px; font-family: var(--mono); font-size: 12px; color: #6b7780; word-break: break-all; }
