@@ -297,8 +297,7 @@
       P.secAdd ? secForm : null,
       h('div', { class: 'lec', style: 'margin-top:12px' },
         h('div', { class: 'info' },
-          h('div', { class: 't' }, h('span', { class: 'sec-badge' }, courseLine(course)), course.sample ? h('span', { class: 'pill', style: 'margin-left:6px' }, '샘플') : null),
-          h('div', { class: 's' }, '강의자료 ' + course.files.length + '개 · 입장 코드 ', h('b', { class: 'mono' }, course.code))),
+          h('div', { class: 't' }, h('span', { class: 'sec-badge' }, courseLine(course)), course.sample ? h('span', { class: 'pill', style: 'margin-left:6px' }, '샘플') : null)),
         h('button', {
           class: 'btn sm', disabled: !course.files.length, title: course.files.length ? '' : '강의자료를 먼저 올려 주세요',
           onclick: () => openQrModal({ joinCode: course.code, courseName: course.courseName, section: course.section }),
@@ -306,9 +305,7 @@
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
         course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': courseLine(course) + ' 강의 삭제', onclick: () => removeCourse(course) }, icon('trash', 16))),
       courseProgressLine(course),
-      course.files.length
-        ? h('div', { class: 'file-rows' }, course.files.map((lec) => fileRow(lec, subj, course)))
-        : h('p', { class: 'small muted', style: 'margin-top:10px' }, '아직 강의자료가 없어요. "자료 추가"를 눌러 PDF를 올려 주세요. 여러 개를 한꺼번에 올릴 수 있어요.'),
+      course.files.length ? h('div', { class: 'file-rows' }, course.files.map((lec) => fileRow(lec, subj, course))) : null,
       open ? panel.el : null);
   }
 
