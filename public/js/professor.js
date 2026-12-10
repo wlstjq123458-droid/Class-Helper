@@ -78,7 +78,8 @@
   // ───────────────────────── 과목과 분반 ─────────────────────────
   // 서버의 강의 하나는 "과목 + 분반"이다. 화면에서는 과목명이 같은 강의를 한 과목으로 묶고, 그 안에서 분반을 고른다.
 
-  const SEC_COLORS = ['#6d5ae6', '#0f9d76', '#d9622b', '#2f7dd1', '#c2417c', '#8a6d1a']; // 분반마다 하나씩, 만든 순서대로
+  // #18 첫 분반 색은 메인 색(DSU 레드)과 같게. 보라색이 메인 색과 따로 놀지 않게 한다.
+  const SEC_COLORS = ['#a3162e', '#0f9d76', '#d9622b', '#2f7dd1', '#c2417c', '#8a6d1a']; // 분반마다 하나씩, 만든 순서대로
   const tight = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
   const colorOf = (course) => SEC_COLORS[Math.max(P.courses.indexOf(course), 0) % SEC_COLORS.length];
   const secStyle = (course) => '--sec:' + colorOf(course);
@@ -266,8 +267,9 @@
       h('div', { class: 'pv-head' }, h('h2', null, subj.name), sectionPicker(subj, course)),
       P.secAdd ? secForm : null,
       h('div', { class: 'lec', style: 'margin-top:12px' },
+        // #26 과목·분반 이름은 바로 위 제목과 분반 칩에 이미 있으므로 다시 쓰지 않고, 학생이 쓰는 입장 코드를 보여 준다
         h('div', { class: 'info' },
-          h('div', { class: 't' }, h('span', { class: 'sec-badge' }, courseLine(course)), course.sample ? h('span', { class: 'pill', style: 'margin-left:6px' }, '샘플') : null)),
+          h('div', { class: 's' }, '학생 입장 코드 ', h('b', { class: 'mono', style: 'color:var(--text)' }, course.code), course.sample ? h('span', { class: 'pill', style: 'margin-left:8px' }, '샘플') : null)),
         h('button', {
           class: 'btn sm', disabled: !course.files.length, title: course.files.length ? '' : '강의자료를 먼저 올려 주세요',
           onclick: () => openQrModal({ joinCode: course.code, courseName: course.courseName, section: course.section }),
@@ -276,7 +278,12 @@
         course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': courseLine(course) + ' 강의 삭제', onclick: () => removeCourse(course) }, icon('trash', 16))),
       courseProgressLine(course),
       course.files.length ? h('div', { class: 'file-rows' }, course.files.map((lec) => fileRow(lec, subj, course))) : null,
-      open ? panel.el : null);
+      open ? panel.el : null,
+      // #27 자료가 적을 때: 처음 쓰는 교수를 위한 수업 순서 안내 (빈 공간을 채우면서 다음 할 일을 알려 준다)
+      !open && course.files.length <= 1 ? h('div', { class: 'steps', 'aria-label': '수업 순서' },
+        h('div', { class: 'step' }, h('b', null, h('i', null, '1'), '강의자료 올리기'), 'PDF를 올리면 AI가 쪽마다 글을 읽어 답변 근거로 써요.'),
+        h('div', { class: 'step' }, h('b', null, h('i', null, '2'), 'QR 띄우기'), '"QR"을 눌러 화면에 띄우면 학생이 휴대폰으로 입장해요.'),
+        h('div', { class: 'step' }, h('b', null, h('i', null, '3'), '수업 시작'), '"수업 화면 열기" → "수업 시작"을 누르면 질문을 받아요.')) : null);
   }
 
   // ── 화면 틀: 한 번만 만들고 안쪽만 다시 그린다 (검색 칸에 적던 글과 커서가 남는다) ──
@@ -451,18 +458,38 @@
     seg.append(segBtn('pdf', 'PDF 파일'), segBtn('manual', '직접 입력'), eclassBtn);
 
     // PDF 파일 (여러 개)
-    const pdfInput = h('input', { class: 'input', type: 'file', accept: 'application/pdf,.pdf', multiple: true, 'aria-label': 'PDF 파일 (여러 개 선택 가능)' });
-    const pdfPicked = h('p', { class: 'tiny muted', style: 'margin-top:4px' });
-    pdfInput.addEventListener('change', () => {
+    // #24 파일 고르기: 브라우저 기본 모양 대신 끌어다 놓을 수 있는 영역 (실제 input 은 안에 숨겨 둔다)
+    const pdfInput = h('input', { class: 'sr-file', type: 'file', accept: 'application/pdf,.pdf', multiple: true, 'aria-label': 'PDF 파일 (여러 개 선택 가능)' });
+    const pdfPicked = h('p', { class: 'small', style: 'margin-top:6px;font-weight:600' });
+    const onPicked = () => {
       const files = [...pdfInput.files];
       pdfPicked.textContent = files.length ? files.length + '개 선택: ' + files.map((f) => f.name).join(', ') : '';
+      updateSubmit();
+    };
+    pdfInput.addEventListener('change', onPicked);
+    const drop = h('label', { class: 'dropzone' },
+      icon('upload', 24),
+      h('b', null, 'PDF를 여기에 끌어다 놓거나, 눌러서 고르세요'),
+      h('span', { class: 'tiny muted' }, '여러 개 가능 · 파일 하나가 강의자료 하나 · 파일당 최대 40MB'),
+      pdfInput);
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+    drop.addEventListener('drop', (e) => {
+      e.preventDefault();
+      drop.classList.remove('over');
+      const dt = new DataTransfer();
+      [...e.dataTransfer.files].filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf').forEach((f) => dt.items.add(f));
+      if (!dt.files.length) return toast('PDF 파일만 올릴 수 있어요.', 'error');
+      pdfInput.files = dt.files;
+      onPicked();
+      return null;
     });
     const pdfBox = h('div', null,
-      pdfInput,
+      drop,
       pdfPicked,
-      h('p', { class: 'tiny muted', style: 'margin-top:4px' },
-        'PDF를 여러 개 한꺼번에 고를 수 있어요. 파일 하나가 강의자료 하나가 되고, 파일 이름이 자료 제목이 돼요. PPT는 PowerPoint에서 PDF로 저장한 뒤 올려 주세요. 스캔한 이미지 PDF처럼 글이 뽑히지 않는 자료는 "직접 입력"을 쓰거나, 올린 뒤 "자료 수정"에서 채울 수 있어요. (파일당 최대 40MB) 시험해 볼 PDF가 없다면 ',
-        h('a', { href: '/samples/week8-stack-queue.pdf', download: true }, '샘플 PDF(8주차 스택과 큐)'), '를 내려받아 올려 보세요.'));
+      h('p', { class: 'tiny muted', style: 'margin-top:6px' },
+        'PPT는 PDF로 저장해서 올려 주세요. 글이 뽑히지 않는 스캔 PDF는 "직접 입력"을 쓰거나 올린 뒤 "자료 수정"에서 채워요. 시험용 PDF: ',
+        h('a', { href: '/samples/week8-stack-queue.pdf', download: true }, '샘플(8주차 스택과 큐)')));
 
     // 직접 입력
     const manualTitle = h('input', { class: 'input', maxlength: '60', placeholder: '스택과 큐', 'aria-label': '강의자료 제목' });
@@ -592,6 +619,11 @@
       h('div', { class: 'row', style: 'margin-top:12px' }, submit, progress),
       result);
 
+    /** #25 PDF 방식에서는 파일을 고르기 전까지 등록 버튼을 끈다 */
+    function updateSubmit() {
+      submit.disabled = P.busy || (P.mode === 'pdf' && !pdfInput.files.length);
+    }
+
     function setMode(mode) {
       if (P.busy) return;
       P.mode = mode;
@@ -600,6 +632,7 @@
       manualBox.hidden = mode !== 'manual';
       ecBox.hidden = mode !== 'eclass';
       submit.textContent = mode === 'pdf' ? '분석하고 등록하기' : mode === 'eclass' ? '불러와서 등록하기' : '등록하기';
+      updateSubmit();
       if (mode === 'eclass') loadEcCourses();
     }
 
@@ -688,8 +721,8 @@
         }
       } finally {
         P.busy = false;
-        submit.disabled = false;
         progress.textContent = '';
+        updateSubmit();
       }
       showResults(rows);
       loadList();
@@ -708,7 +741,7 @@
 
   api('/api/info').then((info) => {
     const e = info.engine;
-    document.getElementById('engine').append(h('span', { class: 'pill' + (e.engine === 'claude' ? ' live' : ''), title: e.note || '' }, e.engine === 'claude' ? 'AI: Claude' : 'AI: 모의 엔진'));
+    document.getElementById('engine').append(CH.engineBadge(e));
     // 교수 로그인이 켜져 있으면 로그아웃 버튼을, 꺼져 있으면 "로그인 없이 열린다"는 안내를 보여 준다
     if (info.professor && info.professor.loginEnabled) {
       document.getElementById('account').append(h('button', {

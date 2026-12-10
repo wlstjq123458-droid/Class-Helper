@@ -8,17 +8,18 @@
   <link rel="stylesheet" href="/theme.css" data-theme>
 </head>
 <body class="home">
-  <div class="home-bg" aria-hidden="true"></div>
+  <header class="home-nav">
+    <a class="home-logo" href="/"><i aria-hidden="true">C</i>Class Helper</a>
+    <span class="sub">손 들지 않아도 질문할 수 있는 수업</span>
+    <a class="home-admin" href="/admin">관리자 로그인</a>
+  </header>
 
   <main class="home-wrap">
-    <section class="home-hero">
-      <p class="home-brand">Class Helper</p>
-      <h1>손 들지 않아도 질문할 수 있는 수업</h1>
-      <p class="home-lead">수업 중에 익명으로 질문하면 AI가 강의자료를 근거로 답하고, 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
-    </section>
+    <h1 class="home-title">로그인하고 수업에 참여하기</h1>
+    <p class="home-lead">수업 중에 익명으로 질문하면 AI가 강의자료를 근거로 답하고, 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
 
-    <section class="card home-card" aria-label="로그인">
-      <div class="seg" role="tablist" aria-label="학생용과 교수용 전환">
+    <section class="home-card" aria-label="로그인">
+      <div class="home-tabs" role="tablist" aria-label="학생용과 교수용 전환">
         <button type="button" role="tab" data-role="student">학생용</button>
         <button type="button" role="tab" data-role="professor">교수용</button>
       </div>
@@ -27,8 +28,10 @@
   </main>
 
   <footer class="home-foot">
-    <span>배경: <a href="https://commons.wikimedia.org/wiki/File:Dongseo_University_Main_Campus.jpg" target="_blank" rel="noopener">Dongseo University Main Campus</a> © Dongseo University, <a href="https://creativecommons.org/licenses/by-sa/3.0" target="_blank" rel="noopener">CC BY-SA 3.0</a> (크기와 화질을 줄여 사용)</span>
-    <a class="home-admin" href="/admin">관리자 로그인</a>
+    <div class="in">
+      <b>강의자료만 올리면 어느 과목에서나 바로 써요</b>
+      <div class="pts"><span>익명 질문</span><span>강의자료 근거 AI 답변</span><span>비슷한 질문 묶기</span><span>복습노트·수업 리포트</span></div>
+    </div>
   </footer>
 
   <script src="/js/common.js"></script>

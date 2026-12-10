@@ -175,8 +175,10 @@
 
     const total = d.stats.questionEvents;
     const needs = d.clusters.filter((c) => c.needsProfessor).length;
+    // #15 "몰림" 은 한 쪽에 질문이 확실히 모였을 때만: 3건 이상이면서 전체의 40% 이상
+    const hot = d.hot && d.hot.questions >= 3 && d.hot.questions / Math.max(total, 1) >= 0.4 ? d.hot : null;
     const questionText = total > 0
-      ? '질문 ' + total + '건' + (d.hot ? ' · p.' + d.hot.no + '에 몰림' : '') + (needs ? ' · 확인 필요 ' + needs : '')
+      ? '질문 ' + total + '건' + (hot ? ' · p.' + hot.no + '에 몰림' : '') + (needs ? ' · 확인 필요 ' + needs : '')
       : '';
 
     // QR 과 질문 수를 슬라이드 위에 겹치면 내용을 가린다. 기본은 끄고, 필요할 때만 켠다 (전체 화면에서는 Q 키)
@@ -204,7 +206,8 @@
         onclick: sketch.toggle,
       }, icon('edit', 16), sketch.isOn() ? '필기 끄기' : '필기'),
       h('span', { class: 'spacer' }),
-      questionText ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
+      // #30 QR 겹쳐 보기를 켜면 같은 질문 수가 슬라이드 위에 보이므로 아래에는 한 번만
+      questionText && !P.overlay ? h('span', { class: 'count' }, questionText) : h('span', { class: 'small muted' }, '← → 키로 슬라이드를 넘겨요.'),
       d.session.status === 'idle'
         ? h('p', { class: 'notice-bar warn', style: 'flex-basis:100%;margin-top:4px' }, '수업 시작 전이에요. 학생들은 입장만 할 수 있고, 오른쪽 위의 "수업 시작"을 눌러야 질문할 수 있어요.')
         : null,
@@ -255,6 +258,13 @@
       const ta = h('textarea', { class: 'input', rows: '4', maxlength: '1000', 'aria-label': '교수 답변' });
       ta.value = P.editText;
       ta.addEventListener('input', () => { P.editText = ta.value; });
+      // #13 Esc 로 편집 취소 (입력 중에는 Q·D 같은 단축키가 동작하지 않는다)
+      ta.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        P.editing = null;
+        render();
+      });
       box.append(
         h('div', { class: 'lbl' }, '교수 답변 (저장하면 학생 화면의 답변이 이 내용으로 바뀌어요)'),
         ta,
@@ -310,12 +320,13 @@
     for (const key of Object.keys(FILTERS)) counts[key] = d.clusters.filter(FILTERS[key].test).length;
     clear(els.panelHead,
       h('div', { style: 'flex:1;min-width:0' },
-        h('div', { class: 'row' }, h('h3', null, '실시간 질문'), h('span', { class: 'small muted' }, '전체 ' + d.stats.questionEvents + '건 · 묶음 ' + d.stats.clusters + '개')),
+        // #14 아래 필터의 숫자는 "질문 묶음" 수다. 머리글도 같은 단위(가지)로 적는다.
+        h('div', { class: 'row' }, h('h3', null, '실시간 질문'), h('span', { class: 'small muted' }, d.stats.clusters + '가지 (질문 ' + d.stats.questionEvents + '건)')),
         h('div', { class: 'row wrap', style: 'margin-top:8px;gap:6px', role: 'group', 'aria-label': '보일 질문 범위' },
           Object.keys(FILTERS).map((key) => h('button', {
             class: 'chip' + (P.filter === key ? ' on' : ''), 'aria-pressed': P.filter === key ? 'true' : 'false',
             onclick: () => { P.filter = key; P.editing = null; render(); },
-          }, FILTERS[key].label + ' ' + counts[key])))));
+          }, FILTERS[key].label + ' ' + counts[key] + '가지')))));
     // 답변을 적는 동안에는 목록을 다시 그리지 않는다 (입력 중인 글과 커서가 사라지지 않게)
     if (P.editing && P.editorShownFor === P.editing) return;
     P.editorShownFor = P.editing;
@@ -357,18 +368,17 @@
     const unresolved = answered.filter((c) => c.needsProfessor);
     const outside = answered.filter((c) => c.outsideCount > 0);
 
+    // #16 교수에게 먼저 필요한 숫자(참여·질문·막힌 곳)를 위에, AI 효율(토큰 등)은 아래 묶음으로 따로 둔다
+    const stuck = d.clusters.reduce((n, c) => n + c.confused + c.still, 0);
+    const hotSlide = d.perSlide.filter((p) => p.questions > 0).sort((a, b) => b.questions - a.questions)[0];
     clear(els.report,
       d.session.status === 'live' ? h('p', { class: 'notice-bar info', style: 'margin-bottom:12px' }, '수업이 진행 중이에요. 리포트는 실시간으로 갱신되고, 수업을 종료하면 최종본이 돼요.') : null,
-      s.estimated ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:12px' }, '지금은 모의 엔진으로 동작하고 있어서 토큰 수는 "같은 요청을 실제 모델에 보냈다면" 기준의 추정치예요. API 키를 설정하면 실제 사용량으로 집계돼요.') : null,
       h('div', { class: 'metrics' },
         metric('참여 인원', fmt(d.participants) + '명', d.joinedSimulated ? '가상 학생 ' + d.joinedSimulated + '명 포함' : '익명 기기 기준'),
-        metric('전체 질문', fmt(s.questionEvents) + '건', '직접 질문 + 나도 궁금해요'),
-        metric('질문 묶음', fmt(s.clusters) + '개', '비슷한 질문을 합친 수'),
-        metric('AI 호출', fmt(s.aiCalls) + '회', '답변 재사용 ' + fmt(s.reuses) + '회'),
-        metric('재사용률', Math.round(s.reuseRate * 100) + '%', 'AI를 다시 부르지 않은 질문 비율'),
-        metric('사용 토큰' + est, fmt(s.tokensUsed), '질문 1건당 평균 ' + fmt(s.avgTokensPerQuestion)),
-        metric('절약 토큰' + est, fmt(s.tokensSaved), '묶기와 재사용으로 아낀 양'),
-        metric('차단한 글', fmt(s.blocked) + '건', '부적절 표현 필터')),
+        metric('전체 질문', fmt(s.questionEvents) + '건', '비슷한 질문끼리 ' + fmt(s.clusters) + '가지로 묶음'),
+        metric('설명 뒤에도 어려워함', fmt(stuck) + '명', '"아직 모르겠어요"를 누른 수'),
+        metric('질문이 가장 많은 쪽', hotSlide ? 'p.' + hotSlide.no : '-', hotSlide ? hotSlide.title + ' · ' + hotSlide.questions + '건' : '아직 질문이 없어요'),
+        metric('교수 확인 필요', fmt(unresolved.length) + '건', unresolved.length ? '아래 목록에서 바로 답할 수 있어요' : '없어요')),
       h('div', { class: 'report-grid' },
         h('div', null,
           h('div', { class: 'card' },
@@ -398,9 +408,22 @@
             d.insights.map((t) => h('div', { class: 'insight' }, icon('bulb', 17), h('span', null, t)))),
           h('div', { class: 'card' },
             h('h3', { style: 'margin-bottom:6px' }, '교수 확인이 필요한 질문'),
+            // #31 누르면 발표 모드의 실시간 질문에서 그 질문을 펼치고, 바로 답변을 적을 수 있게 한다
             unresolved.length
-              ? unresolved.map((c) => h('div', { class: 'insight' }, icon('alert', 17),
-                  h('span', null, h('b', null, 'p.' + c.slideNo + ' '), c.question, h('span', { class: 'muted tiny' }, c.status === 'no_source' ? ' · 자료에 없음' : ' · 설명 뒤에도 어려워함'))))
+              ? unresolved.map((c) => h('button', {
+                  class: 'insight linkish', type: 'button', style: 'width:100%', title: '눌러서 답변 적기',
+                  onclick: () => {
+                    P.tab = 'present';
+                    P.filter = 'all';
+                    P.openQ = c.id;
+                    P.editing = c.id;
+                    P.editText = c.answer ? c.answer.text : '';
+                    render();
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  },
+                }, icon('alert', 17),
+                  h('span', { style: 'flex:1' }, h('b', null, 'p.' + c.slideNo + ' '), h('span', { class: 'q-text' }, c.question), h('span', { class: 'muted tiny' }, c.status === 'no_source' ? ' · 자료에 없음' : ' · 설명 뒤에도 어려워함')),
+                  h('span', { class: 'small', style: 'color:var(--primary);font-weight:700;white-space:nowrap' }, '답변 적기 →')))
               : h('p', { class: 'muted small' }, '없어요.')),
           // 질문은 이제 수업 중에만 받는다. 그 전에 쌓인 수업 외 질문 기록이 있을 때만 보여 준다.
           outside.length
@@ -408,7 +431,17 @@
                 h('h3', { style: 'margin-bottom:2px' }, '수업 외 질문'),
                 h('p', { class: 'tiny muted', style: 'margin-bottom:4px' }, '수업 중에만 질문을 받도록 바꾸기 전에 들어온 기록이에요.'),
                 outside.map((c) => h('div', { class: 'insight' }, icon('chat', 17), h('span', null, h('b', null, 'p.' + c.slideNo + ' '), c.question, h('span', { class: 'muted tiny' }, ' · ' + c.outsideCount + '명')))))
-            : null)));
+            : null)),
+      // AI 효율: 결선 심사의 토큰 측정에 쓰는 숫자. 교수용 숫자와 섞지 않고 따로 묶는다.
+      h('section', { class: 'report-section' },
+        h('h3', null, 'AI 효율'),
+        s.estimated ? h('p', { class: 'notice-bar warn', style: 'margin-bottom:10px' }, '지금은 모의 엔진으로 동작하고 있어서 토큰 수는 "같은 요청을 실제 모델에 보냈다면" 기준의 추정치예요. API 키를 설정하면 실제 사용량으로 집계돼요.') : null,
+        h('div', { class: 'metrics sub' },
+          metric('AI 호출', fmt(s.aiCalls) + '회', '답변 재사용 ' + fmt(s.reuses) + '회'),
+          metric('재사용률', Math.round(s.reuseRate * 100) + '%', 'AI를 다시 부르지 않은 질문 비율'),
+          metric('사용 토큰' + est, fmt(s.tokensUsed), '질문 1건당 평균 ' + fmt(s.avgTokensPerQuestion)),
+          metric('절약 토큰' + est, fmt(s.tokensSaved), '묶기와 재사용으로 아낀 양'),
+          metric('차단한 글', fmt(s.blocked) + '건', '부적절 표현 필터'))));
   }
 
   // ───────────────────────── 화면 그리기 ─────────────────────────
@@ -418,7 +451,7 @@
     const status = d.session.status;
     const e = d.engine;
     const startBtn = status === 'live'
-      ? h('button', { class: 'btn danger', disabled: P.busy.has('session:end'), onclick: endClass }, icon('stop', 16), '수업 종료')
+      ? h('button', { class: 'btn danger', disabled: P.busy.has('session:end'), onclick: confirmEnd }, icon('stop', 16), '수업 종료')
       : h('button', { class: 'btn primary', disabled: P.busy.has('session:start'), onclick: () => session('start', null, '수업을 시작했어요.') }, icon('play', 16), status === 'ended' ? '수업 다시 시작' : '수업 시작');
     clear(els.top,
       h('a', { class: 'btn ghost sm', href: '/p', 'aria-label': '강의자료 목록으로' }, '←'),
@@ -426,7 +459,7 @@
         h('div', { class: 't' }, lectureLine(d.lecture)),
         h('div', { class: 's' }, courseLine(d.lecture) + (d.lecture.professor ? ' · ' + d.lecture.professor : ''))),
       h('span', { class: 'spacer' }),
-      h('span', { class: 'pill' + (e.engine === 'claude' ? ' live' : ''), title: e.note || '' }, e.engine === 'claude' ? 'AI: Claude' : 'AI: 모의 엔진'),
+      CH.engineBadge(e),
       statusPill(status),
       h('span', { class: 'small', style: 'font-weight:700' }, icon('users', 16), ' 입장 ' + d.joined + '명'),
       status === 'ended' && d.clusters.length ? h('button', { class: 'btn', onclick: openTopQuestions }, icon('chart', 16), '많이 나온 질문') : null,
@@ -438,6 +471,12 @@
       onclick: () => { P.tab = id; render(); },
     }, icon(ic, 16), ' ' + label);
     clear(els.tabs, tab('present', '발표 모드', 'screen'), tab('report', '리포트', 'chart'));
+  }
+
+  /** #29 수업 종료 전에 한 번 묻는다 (잘못 누르면 학생의 질문 입력이 바로 잠긴다) */
+  async function confirmEnd() {
+    const ok = await CH.confirmBox('수업을 종료할까요?', '종료하면 학생 화면의 질문 입력이 잠기고, 학생 복습노트와 수업 리포트가 만들어져요. 필요하면 "수업 다시 시작"으로 다시 열 수 있어요.', '수업 종료', true);
+    if (ok) endClass();
   }
 
   /** 수업 종료: 끝내자마자 이번 수업에서 가장 많이 나온 질문을 순서대로 보여 준다 */
@@ -505,20 +544,15 @@
       h('header', { class: 'rv-head' },
         h('div', null,
           h('h2', null, '이번 수업에서 많이 나온 질문'),
-          h('p', { class: 'muted small' }, lectureLine(d.lecture) + ' · 참여 ' + d.participants + '명 · 질문 ' + total + '건 (비슷한 질문끼리 묶어 ' + ranked.length + '가지)')),
+          h('p', { class: 'muted small' }, lectureLine(d.lecture) + ' · 참여 ' + d.participants + '명 · 질문 ' + total + '건 (비슷한 질문끼리 묶어 ' + ranked.length + '가지)'
+            + (ranked.some((c) => c.confused + c.still > 0) ? ' · 아직 모름 ' + ranked.reduce((n, c) => n + c.confused + c.still, 0) + '명' : ''))),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn', onclick: () => { P.tab = 'report'; render(); close(); } }, icon('chart', 16), '리포트 전체 보기'),
         h('button', { class: 'btn primary', onclick: close }, icon('x', 16), '닫기')),
       ranked.length
-        ? h('div', { class: 'rv-body' },
-            // 카드 자리는 늘 4칸. 질문이 모자라면 빈칸으로 채워 배치를 그대로 둔다.
-            h('div', { class: 'rv-top' }, Array.from({ length: TOP }, (_, i) => {
-              const c = top[i];
-              if (!c) {
-                return h('div', { class: 'rv-card blank', 'aria-hidden': 'true' },
-                  h('span', { class: 'rv-rank' }, String(i + 1)),
-                  h('span', { class: 'small' }, '질문이 더 나오면 여기에 보여요'));
-              }
+        // #4 질문 수만큼만 카드를 둔다. 빈 카드와 빈 "그 밖의 질문" 칸은 만들지 않는다 (수업이 끝난 뒤라 더 나올 질문이 없다)
+        ? h('div', { class: 'rv-body' + (rest.length ? '' : ' solo') },
+            h('div', { class: 'rv-top n' + top.length }, top.map((c, i) => {
               return h('article', { class: 'rv-card' },
                 h('div', { class: 'rv-card-head' },
                   h('span', { class: 'rv-rank' }, String(i + 1)),
@@ -529,9 +563,11 @@
                 h('h3', { class: 'rv-q' }, c.question),
                 answerOf(c));
             })),
-            h('aside', { class: 'rv-rest' },
-              h('div', { class: 'rv-rest-title' }, rest.length ? '그 밖의 질문 ' + rest.length + '가지' : '그 밖의 질문', rest.length ? h('span', { class: 'tiny muted' }, ' · 누르면 답변이 보여요') : null),
-              rest.length ? restList : h('div', { class: 'rv-rest-empty' }, '그 밖의 질문은 없었어요.')))
+            rest.length
+              ? h('aside', { class: 'rv-rest' },
+                  h('div', { class: 'rv-rest-title' }, '그 밖의 질문 ' + rest.length + '가지', h('span', { class: 'tiny muted' }, ' · 누르면 답변이 보여요')),
+                  restList)
+              : null)
         : h('div', { class: 'rv-empty' }, '이번 수업에는 질문이 없었어요.'),
     ]);
     drawRest();
