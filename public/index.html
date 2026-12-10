@@ -10,27 +10,51 @@
 <body class="home">
   <header class="home-nav">
     <a class="home-logo" href="/"><i aria-hidden="true">C</i>Class Helper</a>
-    <span class="sub">손 들지 않아도 질문할 수 있는 수업</span>
+    <span class="sub">수업 질문 도우미</span>
     <a class="home-admin" href="/admin">관리자 로그인</a>
   </header>
 
-  <main class="home-wrap">
-    <h1 class="home-title">로그인하고 수업에 참여하기</h1>
-    <p class="home-lead">수업 중에 익명으로 질문하면 AI가 강의자료를 근거로 답하고, 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
+  <!-- 캠퍼스 사진 위: 왼쪽은 소개와 사용 방법, 오른쪽은 로그인 -->
+  <main class="home-stage">
+    <section class="home-intro">
+      <h1>손 들지 않아도<br>질문할 수 있는 수업</h1>
+      <p>수업 중에 닉네임으로 질문하면 AI가 강의자료를 근거로 답하고, 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
+    </section>
 
-    <section class="home-card" aria-label="로그인">
+    <section class="home-band" aria-label="사용 방법">
+      <div>
+        <h2>학생은 이렇게 써요</h2>
+        <ol>
+          <li>교수님 화면의 QR을 찍거나 입장 코드를 넣어요</li>
+          <li>닉네임으로 질문하면 강의자료를 근거로 AI가 답해요</li>
+          <li>수업이 끝나면 복습노트로 다시 봐요</li>
+        </ol>
+      </div>
+      <div>
+        <h2>교수는 이렇게 써요</h2>
+        <ol>
+          <li>강의자료 PDF를 올려요</li>
+          <li>QR을 띄우고 수업을 시작해요</li>
+          <li>묶인 질문과 수업 리포트를 확인해요</li>
+        </ol>
+      </div>
+    </section>
+
+    <aside class="home-panel" aria-label="로그인">
+      <h2 class="home-panel-title">로그인</h2>
       <div class="home-tabs" role="tablist" aria-label="학생용과 교수용 전환">
         <button type="button" role="tab" data-role="student">학생용</button>
         <button type="button" role="tab" data-role="professor">교수용</button>
       </div>
       <div id="panel" role="tabpanel"><p class="muted small" style="margin-top:16px">불러오는 중…</p></div>
-    </section>
+      <p class="home-panel-foot">질문은 닉네임으로만 올라가요. 학번과 이름은 다른 학생과 교수님께 보이지 않아요.</p>
+    </aside>
   </main>
 
   <footer class="home-foot">
     <div class="in">
-      <b>강의자료만 올리면 어느 과목에서나 바로 써요</b>
-      <div class="pts"><span>익명 질문</span><span>강의자료 근거 AI 답변</span><span>비슷한 질문 묶기</span><span>복습노트·수업 리포트</span></div>
+      <b>Class Helper</b>
+      <span class="credit">배경 사진 © 동서대학교 (허락을 받아 사용)</span>
     </div>
   </footer>
 

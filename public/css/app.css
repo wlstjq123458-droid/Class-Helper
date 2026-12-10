@@ -350,24 +350,50 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 /* 학생 화면 위쪽의 "다른 사람으로 입장" */
 .s-top .sub .leave { margin-left: auto; padding: 0; border: 0; background: none; color: var(--text-2); font-size: 12px; text-decoration: underline; cursor: pointer; }
 
-/* 첫 화면: 흰 바탕 한 열 로그인 (Udemy 가입 화면 참고). 캠퍼스 배경 사진은 쓰지 않는다 */
-body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--surface); }
-.home-nav { display: flex; align-items: center; gap: 12px; padding: 0 24px; height: 64px; border-bottom: 1px solid var(--line); box-shadow: 0 2px 4px rgba(28, 29, 31, 0.05); background: var(--surface); }
+/* 첫 화면: 캠퍼스 사진 위에 왼쪽은 소개·사용 방법, 오른쪽은 흰 로그인 패널.
+   학교 사이트처럼 보이지 않게 학교 로고·메뉴·"통합 로그인" 같은 표현은 쓰지 않는다. */
+body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: var(--surface); --gutter: max(24px, calc((100vw - 1240px) / 2)); }
+.home-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 12px; padding: 0 var(--gutter); height: 64px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .home-logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 800; font-size: 19px; letter-spacing: -0.02em; color: var(--text); text-decoration: none; }
 .home-logo:hover { text-decoration: none; }
 .home-logo i { width: 26px; height: 26px; border-radius: 6px; background: var(--primary); display: grid; place-items: center; color: #fff; font-style: normal; font-size: 14px; }
 .home-nav .sub { font-size: 13px; color: var(--text-2); }
-.home-nav .home-admin { margin-left: auto; display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--text); border-radius: var(--radius-sm); color: var(--text); font-size: 13px; font-weight: 700; text-decoration: none; }
+.home-nav .home-admin { margin-left: auto; display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--input-line); border-radius: var(--radius-sm); color: var(--text); font-size: 13px; font-weight: 700; text-decoration: none; }
 .home-nav .home-admin:hover { background: var(--surface-2); text-decoration: none; }
-.home-wrap { flex: 1; width: 100%; max-width: 420px; margin: 0 auto; padding: 48px 24px 56px; }
-.home-title { font-size: 26px; line-height: 1.3; letter-spacing: -0.02em; }
-.home-lead { margin-top: 8px; font-size: 14px; color: var(--text-2); }
-.home-tabs { display: flex; margin-top: 22px; border-bottom: 1px solid var(--line); }
+
+.home-stage {
+  position: relative; flex: 1; display: grid;
+  grid-template-columns: minmax(0, 1fr) 420px; grid-template-rows: 1fr auto;
+  grid-template-areas: 'intro panel' 'band panel';
+  column-gap: 56px; padding: 0 var(--gutter); min-height: 640px;
+  background:
+    linear-gradient(90deg, rgba(12, 14, 18, 0.5) 0%, rgba(12, 14, 18, 0.18) 55%, rgba(12, 14, 18, 0) 100%),
+    url('/img/dsu-campus-spring.jpg') center / cover no-repeat;
+}
+.home-intro { grid-area: intro; align-self: center; padding: 56px 0 40px; color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, 0.35); }
+.home-intro h1 { font-size: clamp(30px, 3.6vw, 44px); line-height: 1.25; letter-spacing: -0.025em; }
+.home-intro p { margin-top: 14px; max-width: 30em; font-size: 16px; line-height: 1.6; color: rgba(255, 255, 255, 0.9); }
+/* 아래 어두운 띠: 왼쪽 화면 끝부터 로그인 패널까지 이어진다 */
+.home-band {
+  grid-area: band; display: grid; grid-template-columns: 1fr 1fr; gap: 40px;
+  margin-left: calc(-1 * var(--gutter)); margin-right: -56px;
+  padding: 28px 56px 32px var(--gutter);
+  background: rgba(20, 20, 24, 0.62); backdrop-filter: blur(4px); color: #fff;
+}
+.home-band h2 { font-size: 17px; margin-bottom: 12px; }
+.home-band ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 8px; }
+.home-band li { counter-increment: step; display: flex; gap: 12px; font-size: 14px; line-height: 1.5; color: rgba(255, 255, 255, 0.86); }
+.home-band li::before { content: counter(step, decimal-leading-zero); flex: none; width: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: #ffb3c0; }
+/* 오른쪽 로그인 패널: 사진 위에서 아래 띠 끝까지 */
+.home-panel { grid-area: panel; align-self: stretch; margin-top: 48px; display: flex; flex-direction: column; padding: 32px 32px 24px; background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22); }
+.home-panel-title { font-size: 22px; letter-spacing: -0.02em; }
+.home-panel-foot { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.home-tabs { display: flex; margin-top: 16px; border-bottom: 1px solid var(--line); }
 .home-tabs button { flex: 1; padding: 10px 4px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; font-weight: 700; font-size: 15px; color: var(--text-3); cursor: pointer; }
-.home-tabs button.on { color: var(--text); border-bottom-color: var(--text); }
+.home-tabs button.on { color: var(--text); border-bottom-color: var(--primary); }
 .home-tabs button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 /* 탭을 바꿔도 아래 영역 높이가 크게 바뀌지 않게 (#19) */
-#panel { min-height: 360px; }
+#panel { min-height: 360px; padding-bottom: 16px; }
 .home-note { margin: 16px 0 14px; }
 .home-form { display: flex; flex-direction: column; gap: 12px; }
 .home-form .field > span { color: var(--text); font-weight: 700; }
@@ -378,28 +404,41 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); min-height: 34px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-2); font-size: 13px; font-weight: 700; cursor: pointer; }
 .pw-toggle:hover { background: var(--surface-2); color: var(--text); }
 .home-guest { margin-top: 16px; }
-.home-guest .btn { border-color: var(--text); min-height: 46px; border-radius: var(--radius-sm); }
+.home-guest .btn { border-color: var(--input-line); min-height: 46px; border-radius: var(--radius-sm); }
 .home-or { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; color: var(--text-3); font-size: 12px; }
 .home-or::before, .home-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .home-resume { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0 4px; padding: 12px 14px; border: 1px solid var(--ok); border-radius: var(--radius-sm); background: var(--ok-weak); font-size: 14px; }
-.home-resume span { flex: 1; min-width: 160px; font-weight: 600; color: var(--ok); }
+.home-resume span { flex: 1; min-width: 140px; font-weight: 600; color: var(--ok); }
 .home-logout { display: block; margin: 16px auto 0; padding: 0; border: 0; background: none; color: var(--text-2); font-size: 13px; text-decoration: underline; cursor: pointer; }
 .home-lecture { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: inherit; text-decoration: none; }
 .home-lecture + .home-lecture { margin-top: 6px; }
 .home-lecture:hover { border-color: var(--text); background: var(--surface-2); text-decoration: none; }
 .home-lecture .t { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 아래쪽 어두운 띠: 서비스 소개 세 줄 */
-.home-foot { background: #1c1d1f; color: #fff; padding: 22px 24px; }
-.home-foot .in { max-width: 1080px; margin: 0 auto; display: flex; align-items: center; gap: 12px 28px; flex-wrap: wrap; }
-.home-foot b { font-size: 15px; }
-.home-foot .pts { display: flex; gap: 8px 22px; flex-wrap: wrap; font-size: 13px; color: rgba(255, 255, 255, 0.8); }
-.home-foot .pts span::before { content: '✓ '; color: #ff9aab; font-weight: 700; }
-@media (max-width: 780px) {
+.home-foot { background: #1c1d1f; color: rgba(255, 255, 255, 0.75); padding: 16px var(--gutter); font-size: 12px; }
+.home-foot .in { display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap; }
+.home-foot b { color: #fff; font-size: 14px; }
+.home-foot .credit { margin-left: auto; }
+@media (max-width: 960px) {
+  .home-stage { grid-template-columns: minmax(0, 1fr) 380px; column-gap: 32px; }
+  .home-band { grid-template-columns: 1fr; gap: 20px; margin-right: -32px; padding-right: 32px; }
+}
+/* 휴대폰: 사진은 위쪽 띠로 짧게, 바로 아래 로그인, 사용 방법은 맨 아래 */
+@media (max-width: 760px) {
   .home-nav { padding: 0 16px; height: 56px; }
   .home-nav .sub { display: none; }
-  .home-wrap { padding: 28px 18px 36px; }
-  .home-title { font-size: 23px; }
-  .home-foot { padding: 16px 18px; }
+  .home-intro { height: 200px; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 18px 18px; background: linear-gradient(180deg, rgba(12, 14, 18, 0.05), rgba(12, 14, 18, 0.6)), url('/img/dsu-campus-spring.jpg') 30% 45% / cover no-repeat; }
+  .home-intro h1 { font-size: 24px; }
+  .home-intro p { display: none; }
+  .home-panel { margin: 0; padding: 22px 18px 20px; box-shadow: none; }
+  #panel { min-height: 0; }
+  .home-band { margin: 0; padding: 24px 18px 28px; grid-template-columns: 1fr; gap: 20px; background: #26272b; backdrop-filter: none; }
+  .home-foot { padding: 14px 18px; }
+  .home-foot .credit { margin-left: 0; }
+  /* 순서: 사진(소개) → 로그인 → 사용 방법 */
+  .home-stage { display: flex; flex-direction: column; padding: 0; min-height: 0; background: var(--surface); }
+  .home-intro { order: 1; align-self: stretch; }
+  .home-panel { order: 2; }
+  .home-band { order: 3; }
 }
 
 /* QR 창의 실시간 입장 인원 */
@@ -604,3 +643,104 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .report-section > h3 { margin-bottom: 8px; }
 .linkish { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .linkish:hover .q-text { text-decoration: underline; }
+
+/* ───────────── 교수 강의 관리 화면 정리 (박스 겹침·빨간색·중복 줄이기) ─────────────
+   규칙: 큰 카드 하나 안에서는 구분선으로만 나눈다. 빨간색은 "수업 화면 열기"와 현재 선택에만.
+   글자: 화면 제목 20 / 자료 제목 15 / 본문 14 / 보조 13·12. */
+.p-top .names .t { display: flex; align-items: baseline; gap: 8px; font-size: 16px; }
+.p-top .t-sub { font-size: 14px; font-weight: 600; color: var(--text-2); }
+.p-badges { display: inline-flex; align-items: center; gap: 6px; }
+.p-badges .pill { padding: 2px 8px; font-size: 11px; }
+/* 끝난 수업은 정상 상태라 회색 (빨간색은 오류처럼 보인다) */
+.pill.ended { background: #efeff1; color: var(--text-2); }
+/* 안내: 색 바탕 대신 왼쪽 선과 회색 글씨 */
+.notice-bar.note { padding: 4px 0 4px 12px; border-left: 3px solid var(--line-strong); border-radius: 0; background: none; color: var(--text-2); }
+
+/* 왼쪽 과목 목록: 박스 안의 박스를 없애고, 선택은 왼쪽 세로선으로 */
+.prof-side .inner { gap: 6px; padding: 20px 12px; }
+.prof-side .side-title { margin-bottom: 4px; }
+.pv-subj, .pv-subj.on { padding: 0; background: none; box-shadow: none; }
+.pv-subj .name b { font-size: 14px; }
+.pv-subj.on .name b { color: var(--text); }
+.pv-subj .sec { border-left: 3px solid transparent; border-radius: 0 6px 6px 0; }
+.pv-subj .sec.on { border-left-color: var(--primary); background: var(--surface-2); color: var(--text); }
+.prof-side .prog:not(.live) i, .pv-main .prog:not(.live) i { background: var(--text-2); }
+.side-add { align-self: flex-start; margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; font-size: 13px; font-weight: 700; color: var(--text-2); cursor: pointer; }
+.side-add:hover { background: var(--surface-2); color: var(--text); }
+
+/* 오른쪽 카드 */
+.pv-main.card { padding: 24px 24px 8px; }
+.pv-head { gap: 12px; }
+.pv-head h2 { font-size: 20px; }
+.sec-pick { min-width: 0; }
+.sec-scroll { flex: 0 1 auto; }
+.sec-chip { min-height: 30px; padding: 0 12px; border-color: var(--line); font-size: 13px; }
+.sec-chip.on { border-color: var(--text); background: var(--surface); color: var(--text); font-weight: 700; }
+.sec-chip.on i { background: var(--sec); }
+.sec-add-btn { flex: none; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-size: 13px; font-weight: 700; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.sec-add-btn:hover, .sec-add-btn.on { background: var(--surface-2); color: var(--text); }
+.pv-actions { margin-left: auto; display: flex; gap: 8px; }
+.pv-actions .btn.sm { min-height: 34px; }
+.pv-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 0; margin-top: 8px; font-size: 13px; color: var(--text-2); }
+.pv-meta > span + span::before { content: '·'; margin: 0 8px; color: var(--text-3); }
+.pv-meta b { color: var(--text); }
+.pv-prog { display: inline-flex; align-items: center; gap: 6px; }
+.pv-prog .prog { width: 80px; height: 4px; }
+/* 자료 목록: 테두리 상자 없이 구분선만 */
+.pv-main .file-rows { margin-top: 16px; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.pv-main .file-row { padding: 16px 0; gap: 8px 12px; }
+.pv-main .file-row .info .t { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.pv-main .file-row .info .s { margin-top: 2px; font-size: 13px; }
+.pv-main .prog-line .prog { width: 96px; height: 4px; }
+.pv-steps { margin: 16px 0 16px; padding: 16px 0 0 20px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
+.prof-page .p-wrap > .notice-bar.note { max-width: 100%; }
+.pv-meta > .pv-prog::before { margin: 0 2px 0 8px; }
+
+/* 주차별 보기: 맨 위 번호 줄은 색으로 상태를 보여 준다 (선택 표시가 아니다) */
+.wk-view { margin-top: 18px; }
+.wk-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.wk-dot { width: 36px; height: 36px; flex: none; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+.wk-dot:hover { border-color: var(--text); }
+.wk-dot:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.wk-dot.empty { border-style: dashed; color: var(--text-3); font-weight: 500; }
+.wk-dot.taught { border-color: #e4e4e7; background: #e4e4e7; }
+.wk-dot.next { border: 2px solid var(--primary); color: var(--primary-dark); font-weight: 700; }
+.wk-dot.live { border-color: var(--ok); background: var(--ok); color: #fff; font-weight: 700; }
+.wk-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
+.wk-legend .lg { display: inline-block; flex: none; width: 10px; height: 10px; margin-left: 10px; border: 1px solid var(--line-strong); border-radius: 50%; box-sizing: border-box; }
+.wk-legend .lg:first-child { margin-left: 0; }
+.wk-legend .lg-taught { border-color: #d4d4d8; background: #e4e4e7; }
+.wk-legend .lg-next { border: 2px solid var(--primary); }
+.wk-legend .lg-live { border-color: var(--ok); background: var(--ok); }
+.wk-legend .lg-empty { border-style: dashed; }
+.wk-list { margin-top: 16px; }
+.wk-sec { border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+.wk-head { display: flex; align-items: center; gap: 8px; padding-top: 14px; font-size: 12px; color: var(--text-3); }
+.wk-head b { font-size: 13px; color: var(--text-2); }
+.wk-head .st { margin-left: auto; font-weight: 700; color: var(--text-2); }
+.wk-head .st.next { color: var(--primary-dark); }
+.wk-head .st.live { color: var(--ok); }
+.wk-sec .file-row { padding: 6px 0 16px; }
+.wk-sec .file-row + .file-row { padding-top: 14px; border-top: 1px dashed var(--line); }
+.wk-sec.flash { animation: wk-flash 1.2s ease-out; }
+@keyframes wk-flash { 0% { background: var(--primary-weak); } 100% { background: transparent; } }
+
+/* 주차 접기 */
+.wk-tools { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.wk-tools .wk-legend { margin-top: 0; }
+.wk-fold-all { margin-left: auto; flex: none; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; font-weight: 700; color: var(--text-2); cursor: pointer; }
+.wk-fold-all:hover { background: var(--surface-2); color: var(--text); }
+button.wk-head { width: 100%; margin: 0; padding: 14px 0 0; border: 0; background: none; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+button.wk-head:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+button.wk-head svg { flex: none; color: var(--text-3); transition: transform 0.15s; }
+button.wk-head:hover b { color: var(--text); }
+.wk-sec.folded button.wk-head { padding-bottom: 14px; }
+.wk-sec.folded button.wk-head svg { transform: rotate(-90deg); }
+.wk-titles { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
+
+/* 분반 표시: 색 점 대신 글자. 수업 중일 때만 초록 글자로 "수업 중" */
+.sec-chip .live-txt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--ok); }
+.sec-chip .live-txt::before { content: '·'; color: var(--text-3); font-weight: 400; }
+.pv-subj .sec .p.live-txt { width: auto; font-weight: 700; color: var(--ok); }
+.oth.live { color: var(--ok); font-weight: 600; }
+.oth + .oth::before { content: '·'; margin-right: 6px; color: var(--text-3); }

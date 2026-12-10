@@ -11,12 +11,12 @@
   <header class="p-top">
 
     <div class="names">
-      <div class="t"><a class="p-logo" href="/p">Class Helper</a> · 교수 화면</div>
-      <div class="s">강의 관리</div>
+      <div class="t"><a class="p-logo" href="/p">Class Helper</a> <span class="t-sub">강의 관리</span></div>
     </div>
+    <!-- 상태 배지(AI 엔진, 게스트)는 제목 옆에 작게, 오른쪽에는 버튼만 둔다 -->
+    <span id="engine" class="p-badges"></span>
     <span class="spacer"></span>
-    <span id="engine"></span>
-    <a class="btn sm" href="/eclass">가상 e-Class</a>
+    <a class="btn ghost sm" href="/eclass">가상 e-Class</a>
     <span id="account"></span>
   </header>
 
@@ -24,7 +24,6 @@
   <aside class="prof-side" id="side" aria-label="과목 목록"></aside>
   <div class="p-wrap" style="max-width:1120px;width:100%">
     <p class="notice-bar warn" id="open-warning" style="margin-bottom:14px" hidden>교수 계정이 없어서 이 컴퓨터에서는 로그인 없이 교수 화면이 열려요. 다른 기기에서는 열리지 않아요. 교수 계정을 설정하면 로그인해서 들어올 수 있어요.</p>
-    <h2 style="margin-bottom:12px">내 강의</h2>
     <div id="list" class="lec-list"><p class="muted">불러오는 중…</p></div>
   </div>
   </div>
