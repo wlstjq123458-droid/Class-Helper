@@ -9,19 +9,30 @@
 </head>
 <body class="home">
   <header class="home-nav">
-    <a class="home-logo" href="/"><i aria-hidden="true">C</i>Class Helper</a>
-    <span class="sub">수업 질문 도우미</span>
+    <a class="home-logo" href="/"><i aria-hidden="true">C</i>Class Helper<small>수업 질문 도우미</small></a>
     <a class="home-admin" href="/admin">관리자 로그인</a>
   </header>
 
-  <!-- 캠퍼스 사진 위: 왼쪽은 소개와 사용 방법, 오른쪽은 로그인 -->
-  <main class="home-stage">
-    <section class="home-intro">
-      <h1>손 들지 않아도<br>질문할 수 있는 수업</h1>
-      <p>수업 중에 닉네임으로 질문하면 AI가 강의자료를 근거로 답하고, 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
-    </section>
+  <!-- 캠퍼스 사진 위: 왼쪽은 소개, 오른쪽은 로그인 카드, 왼쪽 아래는 쓰는 방법 -->
+  <main class="home-main">
+    <div class="home-inner">
+      <section class="home-hero">
+        <h1>손 들지 않아도<br>질문할 수 있는 수업</h1>
+        <p class="home-lead">수업 중에 닉네임으로 질문하면 AI가 강의자료를 근거로 답하고,<br class="wide"> 비슷한 질문은 하나로 묶어 교수님께 보여 줍니다.</p>
+      </section>
 
-    <section class="home-band" aria-label="사용 방법">
+      <section class="home-card" aria-label="로그인">
+        <h2 class="home-card-title">로그인</h2>
+        <div class="home-tabs" role="tablist" aria-label="학생용과 교수용 전환">
+          <button type="button" role="tab" data-role="student">학생용</button>
+          <button type="button" role="tab" data-role="professor">교수용</button>
+        </div>
+        <div id="panel" role="tabpanel"><p class="muted small" style="margin-top:16px">불러오는 중…</p></div>
+        <p class="home-card-foot">질문은 닉네임으로만 올라가요. 학번과 이름은 다른 학생과 교수님께 보이지 않아요.</p>
+      </section>
+    </div>
+
+    <section class="home-steps" aria-label="사용 방법">
       <div>
         <h2>학생은 이렇게 써요</h2>
         <ol>
@@ -39,23 +50,11 @@
         </ol>
       </div>
     </section>
-
-    <aside class="home-panel" aria-label="로그인">
-      <h2 class="home-panel-title">로그인</h2>
-      <div class="home-tabs" role="tablist" aria-label="학생용과 교수용 전환">
-        <button type="button" role="tab" data-role="student">학생용</button>
-        <button type="button" role="tab" data-role="professor">교수용</button>
-      </div>
-      <div id="panel" role="tabpanel"><p class="muted small" style="margin-top:16px">불러오는 중…</p></div>
-      <p class="home-panel-foot">질문은 닉네임으로만 올라가요. 학번과 이름은 다른 학생과 교수님께 보이지 않아요.</p>
-    </aside>
   </main>
 
   <footer class="home-foot">
-    <div class="in">
-      <b>Class Helper</b>
-      <span class="credit">배경 사진 © 동서대학교 (허락을 받아 사용)</span>
-    </div>
+    <b>Class Helper</b>
+    <span>배경 사진 © 동서대학교 (허락을 받아 사용)</span>
   </footer>
 
   <script src="/js/common.js"></script>
