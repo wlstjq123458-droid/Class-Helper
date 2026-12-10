@@ -126,36 +126,6 @@
     renderMain();
   }
 
-  // ── 맨 위: 이어서 수업하기 ──
-
-  /** 이 분반에서 다음에 열 자료와 한 줄 설명 */
-  function resumeOf(course) {
-    const files = course.files;
-    const live = files.find((f) => f.status === 'live');
-    const next = files.find((f) => !prog(f).done);
-    const target = live || next || files[files.length - 1];
-    let text;
-    if (live) text = '지금 p.' + live.currentSlide + ' / ' + live.slideCount;
-    else if (!next) text = '올린 자료를 모두 끝냈어요';
-    else {
-      const reached = prog(next).reached;
-      text = reached ? 'p.' + (reached + 1) + '부터 · ' + (next.slideCount - reached) + '쪽 남음' : '처음부터 · ' + next.slideCount + '쪽';
-    }
-    return { target, live: Boolean(live), text };
-  }
-
-  function renderResume() {
-    const rows = P.courses.filter((c) => c.files.length).map((course) => ({ course, r: resumeOf(course) }));
-    rows.sort((a, b) => Number(b.r.live) - Number(a.r.live));
-    resumeEl.hidden = !rows.length;
-    clear(resumeEl,
-      h('div', { class: 'resume-head' }, h('b', null, '이어서 수업하기'), h('span', { class: 'small muted' }, '누르면 그 분반의 수업 화면이 열려요.')),
-      h('div', { class: 'resume-row' }, rows.map(({ course, r }) => h('a', { class: 'resume-card', href: '/p/' + r.target.code, style: secStyle(course) },
-        h('div', { class: 'top' }, h('span', { class: 'sec-badge' }, courseLine(course)), r.live ? h('span', { class: 'pill live' }, '수업 중') : null),
-        h('div', { class: 't' }, lectureLine(r.target)),
-        h('div', { class: 's' }, r.text)))));
-  }
-
   // ── 왼쪽: 과목 찾기와 과목 목록 ──
 
   function renderSide() {
@@ -312,7 +282,6 @@
   // ── 화면 틀: 한 번만 만들고 안쪽만 다시 그린다 (검색 칸에 적던 글과 커서가 남는다) ──
 
   const SEL_KEY = 'ch-prof-course';
-  const resumeEl = h('div', { class: 'card resume', hidden: true });
   const searchInput = h('input', { class: 'input', type: 'search', placeholder: '과목 찾기', autocomplete: 'off', 'aria-label': '과목 찾기' });
   const subjListEl = h('div', { class: 'pv-subjects' });
   const mainEl = h('div', { class: 'card pv-main' });
@@ -336,8 +305,7 @@
       clear(subjListEl, h('p', { class: 'small muted', style: 'padding:8px' }, '아직 과목이 없어요.'));
       return;
     }
-    if (mainEl.parentNode !== listEl) clear(listEl, resumeEl, mainEl);
-    renderResume();
+    if (mainEl.parentNode !== listEl) clear(listEl, mainEl);
     renderSide();
     renderMain();
   }

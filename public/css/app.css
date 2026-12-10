@@ -464,15 +464,8 @@ body.home { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction
 .course-prog b { color: var(--primary-dark); min-width: 68px; }
 .course-prog .prog { width: 160px; background: #fff; }
 
-/* 교수 화면 ①: 이어서 수업하기 · 왼쪽 과목 목록 · 오른쪽 분반과 자료. 분반마다 색(--sec)이 하나씩 있다. */
+/* 교수 화면 ①: 왼쪽 과목 목록 · 오른쪽 분반과 자료. 분반마다 색(--sec)이 하나씩 있다. */
 .sec-badge { display: inline-block; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--sec, var(--primary)) 13%, #fff); color: color-mix(in srgb, var(--sec, var(--primary)) 78%, #000); font-size: 13px; font-weight: 700; }
-.resume-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.resume-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
-.resume-card { flex: 1 0 220px; max-width: 340px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 4px solid var(--sec, var(--primary)); border-radius: var(--radius-sm); background: var(--surface); color: inherit; }
-.resume-card:hover { background: var(--surface-2); text-decoration: none; border-color: var(--line-strong); border-left-color: var(--sec, var(--primary)); }
-.resume-card .top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.resume-card .t { margin-top: 6px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.resume-card .s { font-size: 13px; color: var(--text-2); }
 .prof-page { display: flex; flex-direction: column; min-height: 100vh; }
 .prof-layout { flex: 1; display: grid; grid-template-columns: 272px minmax(0, 1fr); }
 .prof-side { background: var(--surface); border-right: 1px solid var(--line); }
