@@ -158,6 +158,9 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   port: PORT,
   engine: ai.engineInfo(),
   sampleCode: store.SAMPLE_CODE,
+  // 저장 위치: 'db'(전용 DB, 다시 배포해도 남음) | 'file'(data 폴더). 접속 주소는 넣지 않는다
+  storage: store.storageInfo().kind,
+  storageNote: store.storageInfo().note || null, // DB 를 쓰지 못한 이유 (오류 코드까지만)
   adminEnabled: admin.enabled(),
   theme: currentTheme().id,
   // open: 교수 계정이 없을 때 이 요청이 로그인 없이 교수 화면을 쓸 수 있는지 (서버를 켠 PC 에서만 그렇다)
@@ -839,14 +842,27 @@ server.on('error', (err) => {
   throw err;
 });
 
-store.load();
-ai.loadSavedModel();
-logger.prune();
-for (const lecture of store.listLectures()) {
-  const fixed = classroom.repairNumericTitles(lecture);
-  if (fixed) console.log(`  [자료 정리] ${lecture.title}: 쪽 번호로 잡혀 있던 슬라이드 제목 ${fixed}개를 본문 첫 줄로 바로잡았어요.`);
+// 다시 배포되거나 꺼질 때, 아직 쓰지 않은 변경을 저장하고 끝낸다
+let closing = false;
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  const done = () => process.exit(0);
+  setTimeout(done, 5000).unref();
+  store.flush().then(done, done);
 }
-ai.getClient().then(() => {
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+store.init().then(() => {
+  ai.loadSavedModel();
+  logger.prune();
+  for (const lecture of store.listLectures()) {
+    const fixed = classroom.repairNumericTitles(lecture);
+    if (fixed) console.log(`  [자료 정리] ${lecture.title}: 쪽 번호로 잡혀 있던 슬라이드 제목 ${fixed}개를 본문 첫 줄로 바로잡았어요.`);
+  }
+  return ai.getClient();
+}).then(() => {
   server.listen(PORT, HOST, () => {
     const engine = ai.engineInfo();
     const lan = lanUrls();
@@ -866,9 +882,11 @@ ai.getClient().then(() => {
     if (engine.engine === 'claude' && engine.apiUrl) console.log(`  API 주소            ${engine.apiUrl}`);
     const lms = eclass.status();
     console.log(`  e-Class 불러오기    ${lms.enabled ? '켜짐 (' + lms.host + ') · 이 PC에서만' : '꺼짐' + (lms.note ? ' · ' + lms.note : '')}`);
+    const storage = store.storageInfo();
+    console.log(`  저장 위치           ${storage.kind === 'db' ? '전용 DB (DATABASE_URL) · 다시 배포해도 남아요' : 'data 폴더 (파일)' + (storage.note ? ' · ' + storage.note : '')}`);
     const logs = logger.info();
     console.log(`  동작 기록           ${logs.enabled ? '켜짐 (data/logs 폴더, ' + logs.keepDays + '일 보관' + (admin.enabled() ? ', /admin 에서 보기)' : ')') : '꺼짐 (LOGS=off)'}`);
-    logger.log('server.start', { port: PORT, engine: engine.engine, model: engine.model, admin: admin.enabled(), eclass: lms.enabled, lectures: store.listLectures().length });
+    logger.log('server.start', { port: PORT, engine: engine.engine, model: engine.model, admin: admin.enabled(), eclass: lms.enabled, lectures: store.listLectures().length, storage: storage.kind });
     console.log('');
   });
 });
