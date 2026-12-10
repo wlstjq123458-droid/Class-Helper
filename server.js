@@ -606,7 +606,8 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
   route('POST', new RegExp(`^/api/${role}/guest$`), ({ req, res }) => {
     const result = account.guestLogin();
     if (!result.ok) throw httpError(result.status, result.message);
-    res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https'));
+    // 게스트 쿠키는 브라우저를 닫으면 지워지게 준다 (공용 PC 에 게스트 로그인이 남지 않게)
+    res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https', true));
     store.addGuestAccess({ kind: 'login', role, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
     logger.log(role + '.guest', {});
     return { ok: true, expiresAt: result.expiresAt };
