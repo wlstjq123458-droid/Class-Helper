@@ -314,6 +314,15 @@ route('GET', new RegExp(`^/api/enter/${CODE}$`), ({ req, params, query }) => {
   return { lectureCode: result.lectureCode, courseCode: result.courseCode, usedPass: result.usedPass, gate: gate.ok ? null : { reason: gate.reason, message: gate.message } };
 });
 
+// 첫 화면의 "최근 들어간 수업": 이 학생(계정으로 로그인했으면 그 계정, 아니면 이 기기)이 입장했던 강의만.
+// 브라우저에 적어 두지 않는다. 같은 브라우저로 다른 계정이 로그인하면 앞 사람이 들어간 수업이 보이기 때문이다.
+route('GET', /^\/api\/student\/recent$/, ({ req, query }) => {
+  if (student.enabled() && !student.accountOf(req)) return { lectures: [] };
+  const sent = query.get('deviceId') || '';
+  const key = studentKey(req, DEVICE_ID.test(sent) && !ACCOUNT_KEY.test(sent) ? sent : null);
+  return { lectures: classroom.recentFor(key) };
+});
+
 // 이 강의(과목·분반)의 이번 수업 QR·입장 코드 (교수만). 수업 중이 아니면 pass 가 null 이다.
 route('GET', new RegExp(`^/api/courses/${CODE}/pass$`), ({ params, viewer }) => {
   const course = store.getCourse(params[0]);

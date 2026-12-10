@@ -99,11 +99,17 @@
       h('button', { class: 'btn primary sm', type: 'button', onclick: go }, r === 'student' ? '이어서 입장하기' : '교수 화면으로 돌아가기'));
   }
 
-  /** #10 이 기기에서 최근에 들어간 수업 (학생 화면이 입장할 때 기록해 둔다). 학번·이름은 남기지 않는다. */
-  function recentLectures() {
+  /**
+   * #10 최근에 들어간 수업. 서버가 로그인한 계정(게스트·로그인 없는 서버는 이 기기)이 입장했던 강의만 내려 준다.
+   * 브라우저에 적어 두면 같은 브라우저로 로그인한 다른 계정에도 보이므로 적어 두지 않는다.
+   */
+  async function recentLectures() {
+    try { localStorage.removeItem('ch_recent'); } catch (e) { /* 예전 버전이 브라우저에 남긴 목록 정리 */ }
+    let device = '';
+    try { device = sessionStorage.getItem('ch_device') || localStorage.getItem('ch_device') || ''; } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
     try {
-      const list = JSON.parse(localStorage.getItem('ch_recent') || '[]');
-      return Array.isArray(list) ? list.filter((x) => x && /^[A-Z0-9]{4,8}$/.test(x.code)).slice(0, 4) : [];
+      const { lectures } = await api('/api/student/recent' + (device ? '?deviceId=' + encodeURIComponent(device) : ''));
+      return (Array.isArray(lectures) ? lectures : []).filter((x) => x && /^[A-Z0-9]{4,8}$/.test(x.code)).slice(0, 4);
     } catch (e) {
       return [];
     }
@@ -165,20 +171,22 @@
       else toast('입장 코드는 영문과 숫자 4~8자예요', 'error');
     });
     const live = h('div', { class: 'home-live' });
-    const recent = recentLectures();
+    const recent = h('div');
     clear(panel,
       h('p', { class: 'muted small home-note' }, (account('student').guest ? '게스트로 들어와 있어요. ' : '') + '교수님 화면의 QR 코드를 찍거나, 화면에 보이는 입장 코드를 넣어 주세요.'),
       form,
       live,
-      recent.length
-        ? h('div', null,
-            h('div', { class: 'section-label', style: 'margin:16px 0 6px' }, '최근 들어간 수업 · 복습노트 보기'),
-            recent.map((x) => h('a', { class: 'home-lecture', href: '/j/' + x.code },
-              h('span', { class: 't' }, x.title || x.code),
-              icon('right', 16))))
-        : null,
+      recent,
       logoutLink('student'));
     setTimeout(() => input.focus(), 0);
+    recentLectures().then((list) => {
+      if (!list.length) return;
+      clear(recent,
+        h('div', { class: 'section-label', style: 'margin:16px 0 6px' }, '최근 들어간 수업 · 복습노트 보기'),
+        list.map((x) => h('a', { class: 'home-lecture', href: '/j/' + x.code },
+          h('span', { class: 't' }, [courseLine(x), lectureLine(x)].filter(Boolean).join(' · ') || x.code),
+          icon('right', 16))));
+    });
     try {
       const { lectures } = await api('/api/lectures');
       const seen = new Set();

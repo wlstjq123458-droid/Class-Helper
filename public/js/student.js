@@ -49,18 +49,8 @@
   let ACCOUNT = false;
   const tabIdentity = () => (ACCOUNT ? { account: true } : joinedAs || readIdentity(tab.get('ch_identity')));
   const sameIdentity = (x, y) => Boolean(x && y && x.studentNo === y.studentNo && x.name === y.name);
-  /** #10 첫 화면의 "최근 들어간 수업" 목록용. 입장 코드와 수업 이름만 남긴다 (학번·이름·기기 식별값은 넣지 않는다) */
-  function rememberRecent(lec) {
-    // 수업마다 바뀌는 입장권이 아니라 강의(과목·분반) 코드를 남긴다: 나중에 복습노트를 보러 올 때 쓴다
-    const recentCode = courseCode || entryCode;
-    if (!lec || !/^[A-Z0-9]{4,8}$/.test(recentCode)) return;
-    try {
-      const title = courseLine(lec) + ' · ' + lectureLine(lec);
-      const old = JSON.parse(localStorage.getItem('ch_recent') || '[]');
-      const list = [{ code: recentCode, title }].concat((Array.isArray(old) ? old : []).filter((x) => x && x.code !== recentCode)).slice(0, 4);
-      localStorage.setItem('ch_recent', JSON.stringify(list));
-    } catch (e) { /* 기억하지 못해도 입장에는 지장이 없다 */ }
-  }
+  // 첫 화면의 "최근 들어간 수업"은 서버가 계정별로 내려 준다(/api/student/recent). 브라우저에는 적어 두지 않는다.
+  try { localStorage.removeItem('ch_recent'); } catch (e) { /* 예전 버전이 남긴 목록 정리 */ }
 
   function rememberJoin(identity) {
     joinedAs = { studentNo: identity.studentNo, name: identity.name };
@@ -201,7 +191,6 @@
         st = await send();
       }
       if (!ACCOUNT) rememberJoin(identity);
-      rememberRecent(st.lecture);
       const first = !S.joined;
       S.joined = true;
       if (first) buildMain();
