@@ -203,9 +203,9 @@
       if (!f) return null;
       const p = prog(f);
       const text = f.status === 'live' ? '수업 중 p.' + f.currentSlide : p.done ? '끝까지' : p.reached ? 'p.' + p.reached + '까지' : '수업 전';
-      return h('span', { class: 'oth' + (f.status === 'live' ? ' live' : '') }, sectionLabel(c) + ' ' + text);
+      return h('span', { class: 'oth' + (f.status === 'live' ? ' live' : '') }, sectionLabel(c) + ' (' + text + ')');
     }).filter(Boolean);
-    return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반'), parts) : null;
+    return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반:'), parts) : null;
   }
 
   // ── 자료 줄 끌어다 놓기: 같은 주차 안에서 순서를 바꾸거나 다른 주차 칸·주차 동그라미에 놓아 주차를 옮긴다 ──
@@ -276,17 +276,44 @@
     return row;
   }
 
+  // 자료 줄의 ⋮ 메뉴 (편집·삭제). 한 번에 하나만 열리고, 바깥을 누르거나 Esc 를 누르면 닫힌다.
+  let openMenu = null;
+  const closeMenu = () => { if (openMenu) { openMenu.menu.hidden = true; openMenu.btn.setAttribute('aria-expanded', 'false'); openMenu = null; } };
+  document.addEventListener('click', closeMenu);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenu(); });
+
+  function rowMenu(lec, course) {
+    const item = (ic, label, onclick, danger) => h('button', { class: 'row-menu-item' + (danger ? ' danger' : ''), type: 'button', role: 'menuitem', onclick: () => { closeMenu(); onclick(); } }, icon(ic, 15), label);
+    const menu = h('div', { class: 'row-menu', role: 'menu', hidden: true },
+      item('edit', '편집', () => openFileEdit(lec, course)),
+      item('trash', '삭제', () => removeFile(lec), true));
+    const btn = h('button', { class: 'btn sm row-more', type: 'button', 'aria-label': lec.title + ' 더 보기 (편집·삭제)', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: '편집 · 삭제' }, '⋮');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const mine = openMenu && openMenu.menu === menu;
+      closeMenu();
+      if (mine) return;
+      menu.hidden = false;
+      btn.setAttribute('aria-expanded', 'true');
+      openMenu = { menu, btn };
+    });
+    return h('div', { class: 'row-more-wrap' }, btn, menu);
+  }
+
   function fileRowBody(lec, subj, course) {
+    const p = prog(lec);
+    const meta = (ic, text) => h('span', { class: 'm' }, icon(ic, 14), text);
+    const others = otherSections(lec, subj, course);
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         // 제목을 눌러도 수업 화면이 열린다
         h('div', { class: 't' }, h('a', { class: 'file-title', href: '/p/' + lec.code, title: '수업 화면 열기' }, lec.title), ' ', statusPill(lec.status)),
-        h('div', { class: 's' }, '슬라이드 ' + lec.slideCount + '쪽 · 입장 ' + lec.joined + '명 · 질문 ' + lec.questions + '건'),
-        fileProgress(lec),
-        otherSections(lec, subj, course)),
+        h('div', { class: 'meta' }, meta('file', lec.slideCount + '슬라이드'), meta('users', '입장 ' + lec.joined + '명'), meta('chat', '질문 ' + lec.questions + '건')),
+        // 진도는 수업을 한 번이라도 한 자료에만 보인다
+        lec.status === 'live' || p.reached ? fileProgress(lec) : null),
       h('a', { class: 'btn sm primary', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
-      h('button', { class: 'btn sm', type: 'button', title: '주차 설정 · 순서 옮기기', onclick: () => openFileEdit(lec, course) }, icon('edit', 16), '편집'),
-      h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
+      rowMenu(lec, course),
+      others ? h('div', { class: 'row-foot' }, others) : null);
   }
 
   /** "편집": 올린 자료의 주차를 정하고, 같은 주차 안에서 순서를 위·아래로 옮긴다 */
@@ -458,7 +485,7 @@
         return dropZone(h('section', { class: 'wk-sec', id: weekId(course, w) },
           h('div', { class: 'wk-head' }, h('b', null, w + '주차'), h('span', { class: 'st' }, WEEK_STATE_TEXT.empty)),
           h('div', { class: 'wk-empty' },
-            h('span', null, '이 주차에는 아직 자료가 없어요. 이미 올린 자료는 "편집"에서 이 주차로 옮길 수 있어요.'),
+            h('span', null, '이 주차에는 아직 자료가 없어요. 이미 올린 자료를 여기로 끌어다 놓으면 이 주차로 옮겨져요.'),
             h('button', { class: 'btn sm', type: 'button', onclick: () => { if (P.adding !== course.code) toggleAdd(course.code); } }, icon('upload', 15), '자료 추가'))), w);
       }
       const state = w === null ? null : weekState(files, nextFile);
@@ -471,9 +498,10 @@
         },
           icon('down', 14),
           h('b', null, w === null ? '주차 미지정' : w + '주차'),
+          folded ? null : h('span', null, '(자료 ' + files.length + '개)'),
           // 접혀 있으면 자료 제목을 한 줄로 보여 준다
-          folded ? h('span', { class: 'wk-titles' }, files.map((f) => f.title).join(' · ')) : (files.length > 1 ? h('span', null, '자료 ' + files.length + '개') : null),
-          state ? h('span', { class: 'st ' + state }, WEEK_STATE_TEXT[state]) : null),
+          folded ? h('span', { class: 'wk-titles' }, files.map((f) => f.title).join(' · ')) : null,
+          state && state !== 'next' ? h('span', { class: 'st ' + state }, WEEK_STATE_TEXT[state]) : null), // "다음 수업" 문구는 보여 주지 않는다
         folded ? null : files.map((lec) => fileRow(lec, subj, course))), w);
     });
     const keys = order.map((w) => foldKey(course, w));

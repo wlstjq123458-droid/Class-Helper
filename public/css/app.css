@@ -960,3 +960,29 @@ button.wk-head:hover b { color: var(--text); }
 .prof-reply { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); border-left: 3px solid var(--ok); background: var(--ok-weak); }
 .prof-reply .fb { margin-top: 8px; }
 .q-open .ai-keep { padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2, rgba(0, 0, 0, 0.04)); color: var(--text-2); white-space: pre-wrap; }
+
+/* 강의 관리의 자료 줄 (시안: 회색 주차 머리, 아이콘 달린 정보 줄, ⋮ 메뉴, 아래에 다른 분반) */
+.wk-sec { padding: 0; overflow: visible; }
+.wk-sec > .wk-head, .wk-sec > button.wk-head { padding: 10px 16px; border-radius: calc(var(--radius) - 1px); background: var(--surface-2); font-size: 12.5px; }
+.wk-sec:not(.folded) > .wk-head { border-bottom: 1px solid var(--line); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.wk-sec.folded button.wk-head { padding-bottom: 10px; }
+.wk-head b { font-size: 14px; color: var(--text); }
+.wk-sec .file-row { padding: 16px; gap: 8px 10px; }
+.wk-sec .file-row + .file-row { padding-top: 16px; border-top: 1px solid var(--line); }
+.wk-sec .file-row .info .t { font-size: 16px; font-weight: 800; }
+.file-row .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--text-2); }
+.file-row .meta .m { display: inline-flex; align-items: center; gap: 5px; }
+.file-row .meta .m + .m::before { content: '·'; margin-right: 9px; color: var(--text-3); }
+.file-row .meta svg { color: var(--text-3); }
+.file-row .prog-line { margin-top: 8px; }
+.row-more-wrap { position: relative; flex: none; }
+.row-more { min-width: 34px; padding-left: 0; padding-right: 0; justify-content: center; font-size: 16px; font-weight: 800; line-height: 1; }
+.row-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 120px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12); }
+.row-menu[hidden] { display: none; }
+.row-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 4px; background: none; font: inherit; font-size: 13.5px; text-align: left; color: var(--text); cursor: pointer; }
+.row-menu-item:hover, .row-menu-item:focus-visible { background: var(--surface-2); }
+.row-menu-item.danger { color: var(--danger); }
+.row-foot { flex-basis: 100%; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.row-foot .oth-line { margin-top: 0; font-size: 13px; }
+.row-foot .oth + .oth::before { content: ','; margin-right: 4px; }
+.wk-empty { padding: 14px 16px; }
