@@ -5,7 +5,6 @@
  *
  * 화면
  *   /            시연 안내
- *   /eclass      가상 e-Class 화면 (QR 코드 확인 버튼)
  *   /j/<코드>    학생 화면 (QR로 들어오는 곳)
  *   /p           교수: 강의자료 목록·업로드
  *   /p/<코드>    교수: 발표 모드·실시간 질문·리포트
@@ -349,6 +348,28 @@ route('GET', new RegExp(`^/api/courses/${CODE}/pass$`), ({ params, viewer }) => 
   return { pass: classroom.coursePass(course) };
 });
 
+// 다른 분반의 강의자료를 이 분반으로 복사한다 (교수만). 두 분반 모두 이 계정이 만든 강의여야 한다.
+// 질문·학생·입장 코드는 복사하지 않는다. 주차와 제목이 같은 자료가 이미 있으면 건너뛴다.
+route('POST', new RegExp(`^/api/courses/${CODE}/copy$`), async ({ req, params, guest, viewer }) => {
+  const target = store.getCourse(params[0]);
+  if (!target) throw httpError(404, '강의를 찾을 수 없어요.');
+  if (!mine(viewer, target)) throw ownerDenied(viewer);
+  const body = await readJson(req);
+  const from = store.getCourse(String(body.from || ''));
+  if (!from || from.code === target.code) throw httpError(400, '자료를 가져올 분반을 골라 주세요.');
+  if (!mine(viewer, from)) throw ownerDenied(viewer);
+  const wanted = Array.isArray(body.lectures) ? new Set(body.lectures.map(String)) : null;
+  const sources = store.lecturesOf(from.code).filter((l) => mine(viewer, l) && (!wanted || wanted.has(l.code)));
+  if (!sources.length) throw httpError(400, '가져올 강의자료가 없어요.');
+  if (guest && store.listLectures().filter((l) => l.owner === 'guest').length + sources.length > GUEST_MAX_FILES) {
+    throw httpError(409, `게스트는 강의자료를 ${GUEST_MAX_FILES}개까지 둘 수 있어요. 있는 자료를 지운 뒤 다시 가져와 주세요.`);
+  }
+  const result = classroom.copyLectures(target, sources);
+  result.made.forEach((lecture) => setOwner(lecture, viewer));
+  logger.log('lecture.copy', { course: target.code, from: from.code, copied: result.made.length, skipped: result.skipped.length });
+  return { copied: result.made.map(classroom.lectureSummary), skipped: result.skipped };
+});
+
 // 강의자료 목록 / 등록 / 삭제
 route('GET', /^\/api\/lectures$/, () => ({ lectures: store.listLectures().map(classroom.lectureSummary) }));
 
@@ -639,6 +660,7 @@ const PROFESSOR_ONLY = [
   ['GET', /^\/api\/courses\/[^/]+\/pass$/],
   ['POST', /^\/api\/courses$/],
   ['POST', /^\/api\/sample-course$/], // 샘플 데이터 추가
+  ['POST', /^\/api\/courses\/[^/]+\/copy$/], // 다른 분반의 자료 복사 (두 분반의 주인은 처리 함수에서 확인)
   ['DELETE', /^\/api\/courses\/[^/]+$/],
   ['POST', /^\/api\/lectures$/],
   ['PUT', /^\/api\/lectures\/[^/]+\/(pdf|slides|meta)$/],
@@ -901,7 +923,6 @@ route('GET', /^\/api\/admin\/logs$/, ({ req, query }) => {
 
 const PAGES = [
   [/^\/$/, 'index.html'],
-  [/^\/eclass\/?$/, 'eclass.html'],
   [/^\/p\/?$/, 'professor.html'],
   [/^\/admin\/?$/, 'admin.html'],
   [new RegExp(`^/p/${CODE}/?$`), 'console.html'],

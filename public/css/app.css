@@ -772,22 +772,21 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .wk-dot.next { border: 2px solid var(--primary); color: var(--primary-dark); font-weight: 700; }
 .wk-dot.live { border-color: var(--ok); background: var(--ok); color: #fff; font-weight: 700; }
 .wk-dot.picked { border: 1px solid var(--primary); background: var(--primary); color: #fff; font-weight: 700; }
-.wk-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
-.wk-legend .lg { display: inline-block; flex: none; width: 10px; height: 10px; margin-left: 10px; border: 1px solid var(--line-strong); border-radius: 50%; box-sizing: border-box; }
-.wk-legend .lg:first-child { margin-left: 0; }
-.wk-legend .lg-taught { border-color: #d4d4d8; background: #e4e4e7; }
-.wk-legend .lg-next { border: 2px solid var(--primary); }
-.wk-legend .lg-live { border-color: var(--ok); background: var(--ok); }
-.wk-legend .lg-empty { border-style: dashed; }
-.wk-legend .lg-picked { border-color: var(--primary); background: var(--primary); }
 .wk-list { margin-top: 16px; }
-.wk-sec { border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+/* 주차마다 칸을 따로 두고 사이를 띄운다 */
+.wk-list { display: flex; flex-direction: column; gap: 14px; }
+.wk-sec { padding: 0 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); scroll-margin-top: 16px; }
 .wk-head { display: flex; align-items: center; gap: 8px; padding-top: 14px; font-size: 12px; color: var(--text-3); }
 .wk-head b { font-size: 13px; color: var(--text-2); }
 .wk-head .st { margin-left: auto; font-weight: 700; color: var(--text-2); }
 .wk-head .st.next { color: var(--primary-dark); }
 .wk-head .st.live { color: var(--ok); }
 .wk-sec .file-row { padding: 6px 0 16px; }
+.copy-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.copy-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13.5px; cursor: pointer; }
+.copy-item .t { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy-item .s { flex: none; font-size: 12px; color: var(--text-3); }
+.copy-item.dup { cursor: default; opacity: 0.6; }
 .wk-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 16px; font-size: 13px; color: var(--text-3); }
 .wk-sec .file-row + .file-row { padding-top: 14px; border-top: 1px dashed var(--line); }
 .wk-sec.flash { animation: wk-flash 1.2s ease-out; }
@@ -795,7 +794,6 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 
 /* 주차 접기 */
 .wk-tools { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.wk-tools .wk-legend { margin-top: 0; }
 .wk-fold-all { margin-left: auto; flex: none; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-size: 12px; font-weight: 700; color: var(--text-2); cursor: pointer; }
 .wk-fold-all:hover { background: var(--surface-2); color: var(--text); }
 button.wk-head { width: 100%; margin: 0; padding: 14px 0 0; border: 0; background: none; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }

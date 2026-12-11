@@ -169,7 +169,7 @@
   const LOG_NAMES = {
     question: '질문', 'question.metoo': '나도 궁금해요', 'ai.call': 'AI 호출', 'ai.error': 'AI 오류', 'ai.refresh': '답 새로 만들기', 'student.join': '입장', feedback: '반응',
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
-    'lecture.create': '자료 등록', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
+    'lecture.create': '자료 등록', 'lecture.copy': '분반 자료 복사', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
     'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
@@ -664,7 +664,6 @@
   function render() {
     if (!TABS.some(([id]) => id === A.tab)) A.tab = 'questions';
     clear(topActions,
-      h('a', { class: 'btn sm', href: '/eclass', target: '_blank', rel: 'noopener' }, icon('screen', 15), '가상 e-Class 열기'),
       h('button', { class: 'btn sm', onclick: logout }, '로그아웃'));
     clear(root,
       h('div', { class: 'seg', role: 'tablist', 'aria-label': '관리자 메뉴', style: 'margin-bottom:16px' }, TABS.map(([id, label]) => h('button', {

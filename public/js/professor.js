@@ -412,9 +412,6 @@
     return h('div', { class: 'wk-view' },
       strip,
       h('div', { class: 'wk-tools' },
-      h('p', { class: 'wk-legend' },
-        h('i', { class: 'lg lg-taught' }), '수업함', h('i', { class: 'lg lg-next' }), '다음 수업', h('i', { class: 'lg lg-live' }), '수업 중',
-        h('i', { class: 'lg lg-empty' }), '자료 없음', h('i', { class: 'lg lg-picked' }), '누른 주차'),
       keys.length > 1 ? h('button', { class: 'wk-fold-all', type: 'button', onclick: () => setFolded(keys, !allFolded) }, allFolded ? '모두 펼치기' : '모두 접기') : null),
       h('div', { class: 'wk-list' }, sections));
   }
@@ -553,6 +550,8 @@
         h('h2', null, subj.name),
         sectionPicker(subj, course),
         h('div', { class: 'pv-actions' },
+        // 자료가 있는 다른 분반이 있을 때만: 그 분반의 자료를 이 분반으로 복사해 온다
+        P.courses.some((c) => c !== course && c.files.length) ? h('button', { class: 'btn sm', type: 'button', title: '다른 분반에 올린 자료를 이 분반으로 복사해요', onclick: () => openCopyModal(subj, course) }, icon('copy', 16), '다른 분반에서 가져오기') : null,
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
         h('button', { class: 'btn danger sm', 'aria-label': '삭제: 분반만 지울지 강의 전체를 지울지 고르기', title: '삭제', onclick: () => openRemoveModal(subj, course) }, icon('trash', 16)))),
       P.secAdd ? secForm : null,
@@ -635,6 +634,61 @@
       toast((removed ? removed + '개 분반은 삭제했고, 나머지는 삭제하지 못했어요. ' : '') + err.message, 'error');
     }
     loadList();
+  }
+
+  /** 다른 분반의 자료를 이 분반으로 복사해 온다. 같은 과목의 분반을 먼저 보여 주고, 이미 있는 자료(주차·제목이 같은 것)는 고를 수 없다. */
+  function openCopyModal(subj, course) {
+    if (P.busy) return toast('강의자료를 올리는 중이에요. 끝난 뒤에 눌러 주세요.', 'error');
+    const sources = [...subj.courses, ...P.courses.filter((c) => !subj.courses.includes(c))].filter((c) => c !== course && c.files.length);
+    if (!sources.length) return toast('자료가 있는 다른 분반이 없어요.', 'error');
+    const have = new Set(course.files.map(fileKey));
+    return modal('다른 분반에서 자료 가져오기', (box, close) => {
+      let from = sources[0];
+      const list = h('div', { class: 'copy-list' });
+      const error = h('p', { class: 'notice-bar error', role: 'alert', hidden: true });
+      const go = h('button', { class: 'btn primary', type: 'submit' }, '가져오기');
+      const boxes = () => [...list.querySelectorAll('input[type=checkbox]:not(:disabled)')];
+      const count = () => { const n = boxes().filter((b) => b.checked).length; go.disabled = n === 0; go.textContent = n ? n + '개 가져오기' : '가져오기'; };
+      const paint = () => {
+        clear(list, from.files.map((f) => {
+          const dup = have.has(fileKey(f));
+          const check = h('input', { type: 'checkbox', value: f.code, onchange: count });
+          check.checked = !dup;
+          check.disabled = dup;
+          return h('label', { class: 'copy-item' + (dup ? ' dup' : '') }, check,
+            h('span', { class: 't' }, f.title),
+            h('span', { class: 's' }, (f.week ? f.week + '주차 · ' : '') + '슬라이드 ' + f.slideCount + '쪽' + (dup ? ' · 이미 있음' : '')));
+        }));
+        count();
+      };
+      const select = h('select', { class: 'input', 'aria-label': '가져올 분반', onchange: (e) => { from = sources[Number(e.target.value)]; paint(); } },
+        sources.map((c, i) => h('option', { value: String(i) }, c.courseName + ' · ' + sectionLabel(c) + ' (자료 ' + c.files.length + '개)')));
+      const form = h('form', { class: 'course-form' },
+        h('p', { class: 'small muted' }, '"' + subj.name + ' · ' + sectionLabel(course) + '"로 복사해요. 슬라이드와 PDF만 가져오고 질문·학생 기록은 가져오지 않아요.'),
+        h('label', { class: 'field' }, h('span', null, '가져올 분반'), select),
+        h('div', { class: 'field' }, h('span', null, '가져올 자료'), list),
+        error,
+        h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', type: 'button', onclick: close }, '취소'), go));
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const picked = boxes().filter((b) => b.checked).map((b) => b.value);
+        if (!picked.length) return;
+        go.disabled = true;
+        error.hidden = true;
+        try {
+          const done = await api('/api/courses/' + course.code + '/copy', { method: 'POST', body: { from: from.code, lectures: picked } });
+          close();
+          toast('자료 ' + done.copied.length + '개를 가져왔어요.' + (done.skipped.length ? ' 이미 있는 ' + done.skipped.length + '개는 건너뛰었어요.' : ''));
+          await loadList();
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+          count();
+        }
+      });
+      box.append(form);
+      paint();
+    });
   }
 
   /** 쓰레기통: 이 분반만 지울지, 과목(강의)의 분반을 모두 지울지 고른다. 고른 뒤 한 번 더 확인한다. */
