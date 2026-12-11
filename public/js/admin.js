@@ -10,6 +10,8 @@
   const A = {
     token: sessionStorage.getItem(TOKEN_KEY) || '',
     lectures: [],
+    professors: [], // 교수별로 묶은 강의자료 [{ owner, name, lectures }]
+    owner: '', // 고른 교수
     code: '',
     data: null, // 선택한 강의의 질문 목록
     audit: [],
@@ -171,7 +173,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.copy': '분반 자료 복사', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
+    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.guest.delete': '게스트 자료 삭제', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -350,6 +352,57 @@
   }
 
   /** 게스트 접속 기록: 게스트가 들어온 시간과 접속 주소(IP). 문제가 생겼을 때 찾아보는 용도다. */
+  /** 게스트 교수가 만든 강의와 올린 자료: 보고 지운다. 계정으로 만든 강의는 여기에 나오지 않는다. */
+  function openGuestCourses() {
+    modal('게스트가 올린 자료', (box, close) => {
+      box.classList.add('guestlog-modal');
+      const body = h('div');
+      const STATUS = { live: '수업 중', ended: '수업 종료', idle: '수업 전' };
+      const show = (courses) => {
+        const total = courses.reduce((n, c) => n + c.files.length, 0);
+        const del = async (url, title, text) => {
+          if (!(await CH.confirmBox(title, text, '삭제'))) return;
+          try {
+            show((await adminApi(url, { method: 'DELETE' })).courses);
+            toast('삭제했어요.');
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        };
+        clear(body,
+          h('p', { class: 'small muted', style: 'margin-bottom:10px' }, '게스트 교수로 들어온 사람이 만든 강의와 올린 자료예요. 지우면 그 자료의 PDF와 달린 질문도 함께 지워지고 되돌릴 수 없어요. 계정으로 만든 강의는 여기에 나오지 않아요.'),
+          courses.length
+            ? h('div', { class: 'guestlog-scroll' }, courses.map((c) => h('div', { class: 'card', style: 'margin-bottom:10px' },
+              h('div', { class: 'row wrap', style: 'gap:8px' },
+                h('b', null, c.courseName + (c.section ? ' · ' + c.section : '')),
+                h('span', { class: 'tiny muted' }, '자료 ' + c.files.length + '개' + (c.createdAt ? ' · ' + timeText(c.createdAt) + ' 만듦' : '')),
+                h('span', { class: 'spacer' }),
+                h('button', { class: 'btn danger sm', type: 'button', 'aria-label': c.courseName + ' ' + c.section + ' 강의 삭제', onclick: () => del('/api/admin/guest-courses/' + c.code, '강의를 삭제할까요?', '"' + c.courseName + (c.section ? ' · ' + c.section : '') + '"와 자료 ' + c.files.length + '개, 달린 질문이 모두 지워져요. 되돌릴 수 없어요.') }, icon('trash', 15), '강의 삭제')),
+              c.files.length
+                ? c.files.map((f) => h('div', { class: 'row wrap', style: 'gap:8px;padding:7px 0;border-top:1px solid var(--line);margin-top:7px' },
+                  h('span', { class: 'small', style: 'flex:1;min-width:160px' }, (f.week ? f.week + '주차 · ' : '') + f.title),
+                  h('span', { class: 'tiny muted' }, f.slideCount + '쪽 · 질문 ' + f.questions + '건 · ' + (STATUS[f.status] || f.status)),
+                  h('button', { class: 'btn sm', type: 'button', 'aria-label': f.title + ' 자료 삭제', onclick: () => del('/api/admin/guest-lectures/' + f.code, '자료를 삭제할까요?', '"' + f.title + '"와 달린 질문 ' + f.questions + '건이 지워져요. 되돌릴 수 없어요.') }, icon('trash', 15), '자료 삭제')))
+                : h('p', { class: 'tiny muted', style: 'margin-top:6px' }, '올린 자료가 없어요.'))))
+            : h('div', { class: 'empty' }, h('b', null, '게스트가 만든 강의가 없어요'), '게스트 교수가 강의를 만들면 여기에 나타나요.'),
+          h('div', { class: 'row', style: 'margin-top:12px;justify-content:flex-end' },
+            h('span', { class: 'tiny muted', style: 'margin-right:auto' }, '강의 ' + courses.length + '개 · 자료 ' + total + '개'),
+            h('button', { class: 'btn', type: 'button', onclick: load }, icon('refresh', 15), '새로 고침'),
+            h('button', { class: 'btn', type: 'button', onclick: close }, '닫기')));
+      };
+      const load = async () => {
+        clear(body, h('p', { class: 'muted small' }, '불러오는 중…'));
+        try {
+          show((await adminApi('/api/admin/guest-courses')).courses);
+        } catch (err) {
+          clear(body, h('p', { class: 'notice-bar warn' }, err.message));
+        }
+      };
+      box.append(body);
+      load();
+    });
+  }
+
   function openGuestAccess() {
     modal('게스트 접속 기록', (box, close) => {
       box.classList.add('guestlog-modal');
@@ -396,6 +449,7 @@
         state('교수 게스트', g.professor),
         state('학생 게스트', g.student),
         h('span', { class: 'spacer' }),
+        h('button', { class: 'btn sm', type: 'button', onclick: openGuestCourses }, icon('file', 15), '게스트가 올린 자료'),
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestAccess }, icon('users', 15), '게스트 접속 기록 보기')),
       h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
       g.locked ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어요. 여기서는 켤 수 없어요.') : null,
@@ -619,8 +673,24 @@
   const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['ui', '소개 영상'], ['logs', '동작 기록']];
 
   function questionsSection() {
-    const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '강의 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },
-      A.lectures.map((l) => {
+    // 교수를 먼저 고르고, 그 교수의 자료를 고른다
+    const prof = A.professors.find((p) => p.owner === A.owner) || A.professors[0] || { lectures: [] };
+    const count = (list) => list.reduce((n, l) => n + l.questions, 0);
+    const profSelect = h('select', { class: 'input', style: 'max-width:260px', 'aria-label': '교수 선택', onchange: (e) => {
+      A.owner = e.target.value;
+      const next = A.professors.find((p) => p.owner === A.owner);
+      A.code = next && next.lectures.length ? next.lectures[0].code : '';
+      A.data = null; render(); loadQuestions();
+    } },
+      A.professors.length
+        ? A.professors.map((p) => {
+          const o = h('option', { value: p.owner }, p.name + ' · 자료 ' + p.lectures.length + '개 (질문 ' + count(p.lectures) + '건)');
+          if (p.owner === prof.owner) o.selected = true;
+          return o;
+        })
+        : h('option', { value: '' }, '강의자료가 없어요'));
+    const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '자료 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },
+      prof.lectures.map((l) => {
         const o = h('option', { value: l.code }, courseLine(l) + ' · ' + lectureLine(l) + ' (질문 ' + l.questions + '건)');
         if (l.code === A.code) o.selected = true;
         return o;
@@ -629,6 +699,7 @@
     return [
       h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '작성자 확인은 욕설·비방 같은 부적절한 질문을 처리할 때만 사용해요. 목록에는 닉네임만 보이고, 학번과 이름은 질문 하나씩 사유를 적어야 볼 수 있어요. 모든 확인은 아래 열람 기록에 남아요.'),
       h('div', { class: 'row wrap', style: 'margin-bottom:12px' },
+        profSelect,
         select,
         d ? statusPill(d.session.status) : null,
         d ? h('span', { class: 'small muted' }, '참여 ' + d.joined + '명') : null,
@@ -711,8 +782,11 @@
     if (!A.token) return renderLogin();
     try {
       A.audit = (await adminApi('/api/admin/audit')).audit; // 토큰이 유효한지도 함께 확인된다
-      A.lectures = (await CH.api('/api/lectures')).lectures;
-      if (!A.lectures.some((l) => l.code === A.code)) A.code = A.lectures.length ? A.lectures[0].code : '';
+      A.professors = (await adminApi('/api/admin/lectures')).professors;
+      A.lectures = A.professors.flatMap((p) => p.lectures);
+      const holder = A.professors.find((p) => p.lectures.some((l) => l.code === A.code)) || A.professors.find((p) => p.owner === A.owner) || A.professors[0];
+      A.owner = holder ? holder.owner : '';
+      if (!holder || !holder.lectures.some((l) => l.code === A.code)) A.code = holder && holder.lectures.length ? holder.lectures[0].code : '';
       render();
       if (A.tab === 'accounts') loadAccounts();
       else if (A.tab === 'usage') loadUsage();

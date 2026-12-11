@@ -762,6 +762,27 @@ route('GET', /^\/api\/admin\/audit$/, ({ req }) => {
   return { audit: store.listAudit() };
 });
 
+// 관리자의 질문 화면: 강의자료를 만든 교수별로 묶어 준다 (교수 → 자료 순서로 고른다).
+// 교수 계정의 이름·아이디는 관리자의 계정 목록에 이미 나오는 것이다. 게스트 교수는 "게스트"로만 묶고 적은 이름은 넣지 않는다.
+route('GET', /^\/api\/admin\/lectures$/, ({ req }) => {
+  adminOr401(req);
+  const accounts = professor.list();
+  const label = (owner) => {
+    if (owner === 'guest') return '게스트 교수';
+    const a = owner === 'env' ? accounts.find((x) => x.source === 'env') : accounts.find((x) => x.source !== 'env' && 'acct:' + x.id === owner);
+    if (a) return (a.name || '교수') + ' (' + a.id + ')';
+    return owner === 'env' ? '기본 교수 계정' : '삭제된 계정';
+  };
+  const groups = new Map();
+  for (const lecture of store.listLectures()) {
+    const course = store.getCourse(lecture.courseCode);
+    const owner = (course && course.owner) || lecture.owner || 'env'; // 주인 표시가 없는 예전 강의는 기본 계정의 것
+    if (!groups.has(owner)) groups.set(owner, { owner, name: label(owner), lectures: [] });
+    groups.get(owner).lectures.push(classroom.lectureSummary(lecture));
+  }
+  return { professors: [...groups.values()] };
+});
+
 route('GET', new RegExp(`^/api/admin/lectures/${CODE}/questions$`), ({ req, params }) => {
   adminOr401(req);
   return classroom.adminQuestions(lectureOr404(params[0]));
@@ -822,6 +843,45 @@ route('GET', /^\/api\/admin\/guest-access$/, ({ req }) => {
     keepDays: store.GUEST_LOG_DAYS,
     entries: store.listGuestAccess().map((e) => ({ at: e.at, lastAt: e.lastAt, count: e.count, kind: e.kind, role: e.role, lecture: e.lecture || null, name: e.name || null, ip: e.ip, chain: e.chain || null })),
   };
+});
+
+// 게스트 교수가 만든 강의·자료 보기와 지우기 (관리자만). 계정으로 만든 강의는 여기서 보이지도 지워지지도 않는다.
+// 목록에는 강의·자료 이름과 건수만 넣는다 (질문, 닉네임, 학생 번호, 입장 코드, 게스트 이름·접속 주소는 넣지 않는다).
+const guestCourses = () => store.listCourses().filter((c) => c.owner === 'guest').map((c) => ({
+  code: c.code,
+  courseName: c.courseName,
+  section: c.section || '',
+  createdAt: c.createdAt || null,
+  files: store.lecturesOf(c.code).map((l) => ({
+    code: l.code, title: l.title, week: l.week || null, slideCount: l.slides.length, questions: l.clusters.length, status: l.session.status, createdAt: l.createdAt || null,
+  })),
+}));
+
+route('GET', /^\/api\/admin\/guest-courses$/, ({ req }) => {
+  adminOr401(req);
+  return { courses: guestCourses() };
+});
+
+route('DELETE', new RegExp(`^/api/admin/guest-courses/${CODE}$`), ({ req, params }) => {
+  adminOr401(req);
+  const course = store.getCourse(params[0]);
+  if (!course || course.owner !== 'guest') throw httpError(404, '게스트가 만든 강의를 찾을 수 없어요.');
+  const files = store.lecturesOf(course.code);
+  for (const lecture of files) classroom.sessionAction(lecture, 'reset'); // 진행 중인 가상 학생 정리
+  logger.log('admin.guest.delete', { course: course.code, files: files.length });
+  store.deleteCourse(course.code);
+  return { courses: guestCourses() };
+});
+
+route('DELETE', new RegExp(`^/api/admin/guest-lectures/${CODE}$`), ({ req, params }) => {
+  adminOr401(req);
+  const lecture = store.getLecture(params[0]);
+  const course = lecture && store.getCourse(lecture.courseCode);
+  if (!lecture || !course || course.owner !== 'guest') throw httpError(404, '게스트가 올린 자료를 찾을 수 없어요.');
+  classroom.sessionAction(lecture, 'reset');
+  logger.log('admin.guest.delete', { course: course.code, lecture: lecture.code });
+  store.deleteLecture(lecture.code);
+  return { courses: guestCourses() };
 });
 
 route('PUT', /^\/api\/admin\/guest$/, async ({ req }) => {
