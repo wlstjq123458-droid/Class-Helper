@@ -209,7 +209,6 @@
   }
 
   function fileRow(lec, subj, course) {
-    const sample = lec.source === 'sample';
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         // 제목을 눌러도 수업 화면이 열린다
@@ -219,7 +218,6 @@
         otherSections(lec, subj, course)),
       h('a', { class: 'btn sm primary', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
       h('button', { class: 'btn sm', type: 'button', title: '주차 설정 · 순서 옮기기', onclick: () => openFileEdit(lec, course) }, icon('edit', 16), '편집'),
-      sample ? null : h('a', { class: 'btn sm', href: '/p/' + lec.code + '/edit' }, icon('edit', 16), '자료 수정'),
       h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
   }
 
@@ -285,6 +283,31 @@
     });
   }
 
+  // ── 화면 크기 조절: 윗줄 오른쪽의 − / + 로 화면 전체를 키운다. 고른 크기는 이 브라우저에 기억한다 (학생 정보가 아닌 화면 설정) ──
+  const ZOOMS = [100, 115, 130, 150];
+  function setupZoom() {
+    const host = document.getElementById('ui-zoom');
+    if (!host) return;
+    let at = 0;
+    try { at = Math.max(0, ZOOMS.indexOf(Number(localStorage.getItem('ch_ui_zoom')))); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
+    const pct = h('span', { class: 'pct', 'aria-live': 'polite' });
+    const minus = h('button', { class: 'btn sm', type: 'button', 'aria-label': '화면 작게', title: '화면 작게', onclick: () => apply(at - 1) }, '−');
+    const plus = h('button', { class: 'btn sm', type: 'button', 'aria-label': '화면 크게', title: '화면 크게', onclick: () => apply(at + 1) }, '+');
+    function apply(next) {
+      at = Math.min(ZOOMS.length - 1, Math.max(0, next));
+      const z = ZOOMS[at] / 100;
+      document.documentElement.style.zoom = z === 1 ? '' : String(z);
+      document.documentElement.style.setProperty('--ui-zoom', String(z));
+      pct.textContent = ZOOMS[at] + '%';
+      minus.disabled = at === 0;
+      plus.disabled = at === ZOOMS.length - 1;
+      try { localStorage.setItem('ch_ui_zoom', String(ZOOMS[at])); } catch (e) { /* 위와 같음 */ }
+    }
+    host.append(minus, pct, plus);
+    apply(at);
+  }
+  setupZoom();
+
   // ── 주차별 보기: 맨 위 주차 번호 줄 + 자료가 있는 주차만 묶어서 ──
 
   const WEEKS = 15; // 한 학기 기본 주차 수. 더 늦은 주차 자료가 있으면 늘어난다.
@@ -333,17 +356,21 @@
     const groups = weekGroups(course);
     const nextFile = nextFileOf(course.files);
     const maxWeek = Math.max(WEEKS, ...[...groups.keys()].filter(Boolean));
+    const picked = P.pickedWeek && P.pickedWeek.course === course.code ? P.pickedWeek.week : null;
     const strip = h('div', { class: 'wk-strip', role: 'list', 'aria-label': '주차' },
       Array.from({ length: maxWeek }, (_, i) => {
         const w = i + 1;
         const state = weekState(groups.get(w), nextFile);
         return h('button', {
-          class: 'wk-dot ' + state, type: 'button', role: 'listitem',
+          class: 'wk-dot ' + state + (picked === w ? ' picked' : ''), type: 'button', role: 'listitem', 'aria-current': picked === w ? 'true' : null,
           title: w + '주차 · ' + WEEK_STATE_TEXT[state] + '',
           'aria-label': w + '주차, ' + WEEK_STATE_TEXT[state],
           onclick: () => {
+            // 누른 주차를 색칠해 둔다 (자료가 있든 없든 누른 것이 기준)
+            P.pickedWeek = { course: course.code, week: w };
             if (state !== 'empty') {
-              if (isFolded(course, w)) setFolded([foldKey(course, w)], false);
+              P.folded.delete(foldKey(course, w));
+              renderMain();
               return jumpToWeek(course, w);
             }
             // 자료가 없는 주차도 알림 없이 그 주차로 간다: 빈 주차 칸을 목록에 펼쳐 보여 준다
@@ -387,7 +414,7 @@
       h('div', { class: 'wk-tools' },
       h('p', { class: 'wk-legend' },
         h('i', { class: 'lg lg-taught' }), '수업함', h('i', { class: 'lg lg-next' }), '다음 수업', h('i', { class: 'lg lg-live' }), '수업 중',
-        h('i', { class: 'lg lg-empty' }), '자료 없음'),
+        h('i', { class: 'lg lg-empty' }), '자료 없음', h('i', { class: 'lg lg-picked' }), '누른 주차'),
       keys.length > 1 ? h('button', { class: 'wk-fold-all', type: 'button', onclick: () => setFolded(keys, !allFolded) }, allFolded ? '모두 펼치기' : '모두 접기') : null),
       h('div', { class: 'wk-list' }, sections));
   }

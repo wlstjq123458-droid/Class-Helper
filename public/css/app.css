@@ -543,10 +543,14 @@ body.home { --u: clamp(1px, min(100vw / 1414, 100vh / 704), 1.6px); min-height: 
 
 /* 교수 화면 ①: 왼쪽 과목 목록 · 오른쪽 분반과 자료. 분반마다 색(--sec)이 하나씩 있다. */
 .sec-badge { display: inline-block; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--sec, var(--primary)) 13%, #fff); color: color-mix(in srgb, var(--sec, var(--primary)) 78%, #000); font-size: 13px; font-weight: 700; }
-.prof-page { display: flex; flex-direction: column; min-height: 100vh; }
+/* 화면 크기 조절(윗줄 오른쪽): html 에 zoom 을 주고, 화면 높이에 맞춘 값은 그만큼 나눠 준다 */
+.prof-page { display: flex; flex-direction: column; min-height: calc(100vh / var(--ui-zoom, 1)); }
+.ui-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.ui-zoom .btn { min-width: 30px; padding-left: 6px; padding-right: 6px; }
+.ui-zoom .pct { min-width: 44px; text-align: center; font-size: 12px; font-weight: 700; color: var(--text-2); }
 .prof-layout { flex: 1; display: grid; grid-template-columns: 272px minmax(0, 1fr); }
 .prof-side { background: var(--surface); border-right: 1px solid var(--line); }
-.prof-side .inner { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; max-height: 100vh; padding: 16px 12px; }
+.prof-side .inner { position: sticky; top: 0; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh / var(--ui-zoom, 1)); padding: 16px 12px; }
 .prof-side .side-title { padding: 0 4px; font-size: 13px; font-weight: 700; color: var(--text-2); }
 .lec-list > .card + .card { margin-top: 0; }
 .pv-subjects { display: grid; align-content: start; gap: 4px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
@@ -767,6 +771,7 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .wk-dot.taught { border-color: #e4e4e7; background: #e4e4e7; }
 .wk-dot.next { border: 2px solid var(--primary); color: var(--primary-dark); font-weight: 700; }
 .wk-dot.live { border-color: var(--ok); background: var(--ok); color: #fff; font-weight: 700; }
+.wk-dot.picked { border: 1px solid var(--primary); background: var(--primary); color: #fff; font-weight: 700; }
 .wk-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 10px; font-size: 12px; color: var(--text-3); }
 .wk-legend .lg { display: inline-block; flex: none; width: 10px; height: 10px; margin-left: 10px; border: 1px solid var(--line-strong); border-radius: 50%; box-sizing: border-box; }
 .wk-legend .lg:first-child { margin-left: 0; }
@@ -774,6 +779,7 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .wk-legend .lg-next { border: 2px solid var(--primary); }
 .wk-legend .lg-live { border-color: var(--ok); background: var(--ok); }
 .wk-legend .lg-empty { border-style: dashed; }
+.wk-legend .lg-picked { border-color: var(--primary); background: var(--primary); }
 .wk-list { margin-top: 16px; }
 .wk-sec { border-top: 1px solid var(--line); scroll-margin-top: 16px; }
 .wk-head { display: flex; align-items: center; gap: 8px; padding-top: 14px; font-size: 12px; color: var(--text-3); }
