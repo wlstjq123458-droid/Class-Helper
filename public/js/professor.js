@@ -224,7 +224,7 @@
       // 빨간 버튼은 분반에서 하나만: 수업 중인 자료, 없으면 다음에 수업할 자료
       h('a', { class: 'btn sm' + (isFocusFile(lec, course) ? ' primary' : ''), href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
       sample ? null : h('a', { class: 'btn sm', href: '/p/' + lec.code + '/edit' }, icon('edit', 16), '자료 수정'),
-      sample ? null : h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
+      h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
   }
 
   // ── 주차별 보기: 맨 위 주차 번호 줄 + 자료가 있는 주차만 묶어서 ──
@@ -463,7 +463,7 @@
           onclick: () => openQrModal({ joinCode: course.code, courseName: course.courseName, section: course.section }),
         }, icon('qr', 16), 'QR'),
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
-        course.sample ? null : h('button', { class: 'btn danger sm', 'aria-label': '삭제: 분반만 지울지 강의 전체를 지울지 고르기', title: '삭제', onclick: () => openRemoveModal(subj, course) }, icon('trash', 16)))),
+        h('button', { class: 'btn danger sm', 'aria-label': '삭제: 분반만 지울지 강의 전체를 지울지 고르기', title: '삭제', onclick: () => openRemoveModal(subj, course) }, icon('trash', 16)))),
       P.secAdd ? secForm : null,
       courseMetaLine(course),
       course.files.length ? weekView(course, subj) : null,
@@ -498,7 +498,7 @@
   function renderList() {
     if (!P.courses.length) {
       clear(listEl, h('div', { class: 'card' },
-        h('p', { class: 'muted', style: 'margin-bottom:10px' }, '아직 과목이 없어요. 과목을 추가하고 강의자료를 올려 보세요.'),
+        h('p', { class: 'muted', style: 'margin-bottom:10px' }, '아직 과목이 없어요. 과목을 추가하고 강의자료를 올려 보세요. "+ 과목 추가" 창의 "샘플 데이터 추가"를 누르면 가상 강의(자료구조)가 바로 만들어져요.'),
         h('button', { class: 'btn primary', type: 'button', onclick: () => openCourseModal() }, '+ 과목 추가')));
       clear(subjListEl, h('p', { class: 'small muted', style: 'padding:8px' }, '아직 과목이 없어요.'));
       return;
@@ -549,8 +549,7 @@
   /** 쓰레기통: 이 분반만 지울지, 과목(강의)의 분반을 모두 지울지 고른다. 고른 뒤 한 번 더 확인한다. */
   function openRemoveModal(subj, course) {
     if (P.busy) return;
-    const all = subj.courses.filter((c) => !c.sample); // 샘플 분반은 지울 수 없다
-    const kept = subj.courses.length - all.length;
+    const all = subj.courses;
     const fileCount = (list) => list.reduce((sum, c) => sum + c.files.length, 0);
     const liveIn = (list) => list.some((c) => c.files.some((f) => f.status === 'live'));
     modal('무엇을 삭제할까요?', (box, close) => {
@@ -560,14 +559,13 @@
       };
       const choice = (title, desc, onclick) => h('button', { class: 'del-choice', type: 'button', onclick },
         h('span', { class: 'ic' }, icon('trash', 18)), h('span', { class: 'tx' }, h('b', null, title), h('span', null, desc)), icon('right', 16));
-      CH.add(box, [ // null(샘플 안내가 없을 때)은 건너뛴다
+      CH.add(box, [
         h('p', { class: 'small muted', style: 'margin-bottom:12px' }, '삭제하면 그 안의 강의자료와 질문 기록도 함께 지워져요.'),
         h('div', { class: 'del-choices' },
           choice('이 분반만 삭제', courseLine(course) + ' · 강의자료 ' + course.files.length + '개',
             () => choose('분반 삭제', '"' + courseLine(course) + '" 분반과 강의자료 ' + course.files.length + '개, 질문 기록을 삭제할까요?', '분반 삭제', [course], '분반을 삭제했어요.')),
           choice('강의 전체 삭제', subj.name + ' · 분반 ' + all.length + '개(' + all.map(sectionLabel).join(', ') + ') · 강의자료 ' + fileCount(all) + '개',
             () => choose('강의 전체 삭제', '"' + subj.name + '" 강의의 분반 ' + all.length + '개(' + all.map(sectionLabel).join(', ') + ')와 강의자료 ' + fileCount(all) + '개, 질문 기록을 모두 삭제할까요?', '강의 전체 삭제', all, '강의를 삭제했어요.'))),
-        kept ? h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '샘플 분반은 삭제되지 않고 남아요.') : null,
         h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:16px' }, h('button', { class: 'btn', type: 'button', onclick: close }, '취소'))]);
     });
   }
@@ -579,12 +577,41 @@
       const sectionInput = h('input', { class: 'input', name: 'section', maxlength: '20', placeholder: 'ex) 101', autocomplete: 'off' });
       const error = h('p', { class: 'notice-bar error', role: 'alert', hidden: true });
       const submit = h('button', { class: 'btn primary', type: 'submit' }, '과목 추가');
+      // 샘플 데이터: 가상 강의 "자료구조 3분반 · 7주차 연결 리스트"를 이 계정의 강의로 만든다 (기본으로 들어 있지 않다)
+      const sampleBtn = h('button', { class: 'btn', type: 'button', style: 'margin-right:auto', title: '가상 강의 "자료구조 3분반 · 7주차 연결 리스트"를 만들어요' }, '샘플 데이터 추가');
+      sampleBtn.addEventListener('click', async () => {
+        error.hidden = true;
+        sampleBtn.disabled = true;
+        submit.disabled = true;
+        try {
+          const { course } = await api('/api/sample-course', { method: 'POST', body: {} });
+          close();
+          toast(courseLine(course) + ' 샘플 강의를 만들었어요. "수업 화면 열기"로 바로 시연해 볼 수 있어요.');
+          if (P.query) { // 검색어 때문에 새 과목이 가려지지 않게
+            P.query = '';
+            searchInput.value = '';
+          }
+          // 자료가 이미 들어 있으므로 자료 추가 창은 열지 않고, 만든 강의를 바로 보여 준다
+          P.sel = course.code;
+          P.secAdd = false;
+          try { sessionStorage.setItem(SEL_KEY, course.code); } catch (e) { /* 기억하지 못해도 쓸 수 있다 */ }
+          setView('course');
+          await loadList();
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+          sampleBtn.disabled = false;
+          submit.disabled = false;
+        }
+      });
       const form = h('form', { class: 'course-form' },
         h('p', { class: 'small muted' }, '새 과목과 첫 분반을 정합니다. 이미 있는 과목의 분반은 분반 고르기 옆의 "+ 분반 추가"로 늘려요.'),
         h('label', { class: 'field' }, h('span', null, '과목명'), nameInput),
         h('label', { class: 'field' }, h('span', null, '분반'), sectionInput),
         error,
+        h('p', { class: 'tiny muted' }, '자료가 아직 없다면 "샘플 데이터 추가"로 가상 강의(자료구조 3분반 · 7주차 연결 리스트)를 만들어 바로 시연해 볼 수 있어요.'),
         h('div', { class: 'row', style: 'justify-content:flex-end' },
+          sampleBtn,
           h('button', { class: 'btn', type: 'button', onclick: close }, '취소'),
           submit));
       form.addEventListener('submit', async (e) => {
@@ -977,10 +1004,10 @@
     const guest = Boolean(info.professor && info.professor.guest);
     if (guest) {
       document.getElementById('engine').append(h('span', { class: 'pill' }, '게스트'));
-      listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 샘플 강의와 게스트가 만든 강의만 보이고, 샘플 자료는 고치거나 지울 수 없어요. 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
+      listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 게스트가 만든 강의만 보여요. "+ 과목 추가"에서 샘플 데이터를 넣거나 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
     } else if (info.professor && info.professor.name) {
-      // 계정으로 들어왔으면 누구로 들어와 있는지 보여 준다. 강의 목록은 이 계정이 만든 강의와 샘플 강의다.
-      document.getElementById('engine').append(h('span', { class: 'pill', title: '이 계정으로 만든 강의와 샘플 강의만 보여요' }, info.professor.name + ' 계정'));
+      // 계정으로 들어왔으면 누구로 들어와 있는지 보여 준다. 강의 목록은 이 계정이 만든 강의다.
+      document.getElementById('engine').append(h('span', { class: 'pill', title: '이 계정으로 만든 강의만 보여요' }, info.professor.name + ' 계정'));
     }
     // e-Class 연동은 .env 에 주소와 토큰이 있고, 서버를 켠 PC 에서 열었을 때만 보인다 (게스트에게는 보이지 않는다)
     if (!guest && info.eclass && info.eclass.enabled && info.eclass.local) panel.enableEclass(info.eclass.host);

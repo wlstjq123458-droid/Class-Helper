@@ -146,7 +146,7 @@
       button,
       h('p', { class: 'muted tiny', style: 'margin-top:8px' }, student
         ? '계정 없이 들어가요. 질문은 다른 학생과 똑같이 임시 닉네임으로 올라가요.'
-        : '계정 없이 들어가요. 샘플 강의와 게스트가 만든 강의만 다룰 수 있어요.'),
+        : '계정 없이 들어가요. 게스트가 만든 강의만 다룰 수 있어요.'),
       h('p', { class: 'muted tiny', style: 'margin-top:4px' }, '게스트로 들어오면 접속 주소(IP)와 시간이 기록돼요.'));
   }
 

@@ -24,6 +24,7 @@ try {
 }
 
 const store = require('./lib/store');
+const { sampleLecture } = require('./lib/sample');
 const classroom = require('./lib/classroom');
 const ai = require('./lib/ai');
 const admin = require('./lib/admin');
@@ -197,7 +198,6 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   lanUrls: lanUrls(),
   port: PORT,
   engine: ai.engineInfo(),
-  sampleCode: store.SAMPLE_CODE,
   // 저장 위치: 'db'(전용 DB, 다시 배포해도 남음) | 'file'(data 폴더). 접속 주소는 넣지 않는다
   storage: store.storageInfo().kind,
   storageNote: store.storageInfo().note || null, // DB 를 쓰지 못한 이유 (오류 코드까지만)
@@ -267,7 +267,7 @@ function courseOr404(code) {
   return course;
 }
 
-// 교수 계정에게는 샘플 강의와 그 계정이 만든 강의만, 게스트에게는 샘플 강의와 게스트가 만든 강의만 보여 준다
+// 교수 계정에게는 그 계정이 만든 강의만, 게스트에게는 게스트가 만든 강의만 보여 준다
 route('GET', /^\/api\/courses$/, ({ guest, viewer }) => ({
   guest: Boolean(guest),
   courses: store.listCourses().filter((c) => canSeeCourse(viewer, c)).map(classroom.courseSummary),
@@ -291,9 +291,28 @@ route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
   return { course: classroom.courseSummary(course) };
 });
 
+// "과목 추가" 창의 "샘플 데이터 추가": 가상 강의 "자료구조 3분반"과 7주차 자료를 이 사람의 강의로 만든다.
+// 샘플은 기본으로 들어 있지 않고, 만든 사람만 보고 다루며 다른 강의처럼 지울 수 있다.
+route('POST', /^\/api\/sample-course$/, ({ guest, viewer }) => {
+  if (guest && store.listCourses().filter((c) => c.owner === 'guest').length >= GUEST_MAX_COURSES) {
+    throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
+  }
+  if (guest && store.listLectures().filter((l) => l.owner === 'guest').length >= GUEST_MAX_FILES) {
+    throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
+  }
+  const { courseName, section } = sampleLecture;
+  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && c.courseName === courseName && (c.section || '') === (section || ''))) {
+    throw httpError(409, `"${courseName} ${section}" 강의가 이미 있어요. 샘플을 다시 만들려면 그 강의를 지운 뒤 눌러 주세요.`);
+  }
+  const made = store.createSampleCourse();
+  setOwner(made.course, viewer);
+  setOwner(made.lecture, viewer);
+  logger.log('course.sample', { course: made.course.code, lecture: made.lecture.code, guest: Boolean(guest) });
+  return { course: classroom.courseSummary(made.course) };
+});
+
 route('DELETE', new RegExp(`^/api/courses/${CODE}$`), ({ params }) => {
   const course = courseOr404(params[0]);
-  if (course.sample) throw httpError(400, '샘플 강의는 삭제할 수 없어요.');
   for (const lecture of store.lecturesOf(course.code)) classroom.sessionAction(lecture, 'reset'); // 진행 중인 가상 학생 정리
   logger.log('course.delete', { course: course.code, courseName: course.courseName, files: store.lecturesOf(course.code).length });
   store.deleteCourse(course.code);
@@ -369,7 +388,6 @@ route('PUT', api('/pdf'), async ({ req, params }) => {
 
 route('DELETE', api(''), ({ params }) => {
   const lecture = lectureOr404(params[0]);
-  if (lecture.code === store.SAMPLE_CODE) throw httpError(400, '샘플 강의는 삭제할 수 없어요.');
   classroom.sessionAction(lecture, 'reset');
   logger.log('lecture.delete', { lecture: lecture.code, title: lecture.title });
   store.deleteLecture(lecture.code);
@@ -554,10 +572,10 @@ route('POST', api('/quizzes/(z\\d+)/answer'), async ({ req, params }) => {
 //   'guest'       : 게스트가 만든 것
 //   'acct:아이디' : 관리자가 추가한 교수 계정이 만든 것
 //   'env'         : 기본 계정(.env)이 만든 것. 주인 표시가 없는 예전 강의도 기본 계정의 것으로 본다.
-// 교수 계정은 샘플 강의와 자기가 만든 강의만 보고 다룬다. 게스트도 마찬가지다(샘플 + 게스트가 만든 강의).
-//   볼 수 있는 강의    : 샘플 강의, 자기 강의
+// 교수 계정은 자기가 만든 강의만 보고 다룬다. 게스트도 마찬가지다(게스트가 만든 강의). 샘플 데이터로 만든 강의도 만든 사람의 것이다.
+//   볼 수 있는 강의    : 자기 강의
 //   수업 진행·답변     : 위 강의의 자료
-//   자료 고치기·지우기 : 자기가 올린 자료와 자기 강의의 자료만 (샘플 자료는 기본 계정만 고친다)
+//   자료 고치기·지우기 : 자기가 올린 자료와 자기 강의의 자료만 
 //   e-Class 불러오기   : 게스트는 못 한다
 // 링크만 아는 사람이나 다른 계정이 들어와 남의 수업을 끝내거나 자료를 지우지 못하게 하려는 것이다.
 // 기본 계정이 없는 서버에서는 'env' 강의를 모든 교수 계정이 함께 본다 (강의가 주인 없이 남지 않게).
@@ -575,11 +593,11 @@ const mine = (viewer, item) => {
   const owner = (item && item.owner) || 'env';
   return owner === viewer || (owner === 'env' && viewer !== 'guest' && !hasEnvProfessor());
 };
-const canSeeCourse = (viewer, course) => Boolean(course && (course.sample || mine(viewer, course)));
+const canSeeCourse = (viewer, course) => Boolean(course && mine(viewer, course));
 const canSeeLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner && mine(viewer, lecture)) || canSeeCourse(viewer, store.getCourse(lecture.courseCode))));
 const ownsLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner ? mine(viewer, lecture) : mine(viewer, store.getCourse(lecture.courseCode)))));
-const guestDenied = () => httpError(403, '게스트는 샘플 강의와 게스트가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
-const ownerDenied = (viewer) => (viewer === 'guest' ? guestDenied() : httpError(403, '이 계정으로 만든 강의와 샘플 강의만 다룰 수 있어요.'));
+const guestDenied = () => httpError(403, '게스트는 게스트가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
+const ownerDenied = (viewer) => (viewer === 'guest' ? guestDenied() : httpError(403, '이 계정으로 만든 강의만 다룰 수 있어요.'));
 function setOwner(item, viewer) {
   if (!viewer) return;
   item.owner = viewer;
@@ -592,8 +610,7 @@ function ownerGuard(viewer, method, pathname) {
   const course = pathname.match(/^\/api\/courses\/([^/]+)$/);
   if (course && method === 'DELETE') {
     const found = store.getCourse(course[1]);
-    if (found && !found.sample && !mine(viewer, found)) throw ownerDenied(viewer); // 샘플 강의는 처리 함수가 "삭제할 수 없어요"로 답한다
-    if (found && found.sample && viewer === 'guest') throw guestDenied();
+    if (found && !mine(viewer, found)) throw ownerDenied(viewer);
   }
   const lecture = pathname.match(/^\/api\/lectures\/([^/]+)(\/|$)/);
   if (lecture) {
@@ -610,6 +627,7 @@ const PROFESSOR_ONLY = [
   ['GET', /^\/api\/courses$/],
   ['GET', /^\/api\/courses\/[^/]+\/pass$/],
   ['POST', /^\/api\/courses$/],
+  ['POST', /^\/api\/sample-course$/], // 샘플 데이터 추가
   ['DELETE', /^\/api\/courses\/[^/]+$/],
   ['POST', /^\/api\/lectures$/],
   ['PUT', /^\/api\/lectures\/[^/]+\/(pdf|slides)$/],

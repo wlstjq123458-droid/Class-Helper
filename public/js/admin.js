@@ -395,7 +395,7 @@
         state('학생 게스트', g.student),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestAccess }, icon('users', 15), '게스트 접속 기록 보기')),
-      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 샘플 강의와 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
+      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
       g.locked ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어요. 여기서는 켤 수 없어요.') : null,
       g.on && !g.locked && !(g.professor && g.student) ? h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '계정이 하나도 없는 역할은 게스트로도 들어올 수 없어요.') : null);
   }
