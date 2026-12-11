@@ -442,7 +442,7 @@ route('PUT', api('/slides'), async ({ req, params }) => {
 route('PUT', api('/meta'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
   const body = await readJson(req);
-  const result = classroom.updateMeta(lecture, { week: body.week, move: body.move });
+  const result = classroom.updateMeta(lecture, { week: body.week, move: body.move, before: body.before });
   if (!result.ok) throw httpError(400, result.message);
   logger.log('lecture.meta', { lecture: lecture.code, week: lecture.week || null, move: body.move || undefined });
   return { lecture: classroom.lectureSummary(lecture) };

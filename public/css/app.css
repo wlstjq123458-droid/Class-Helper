@@ -787,6 +787,13 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .copy-item .t { flex: 1; min-width: 0; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy-item .s { flex: none; font-size: 12px; color: var(--text-3); }
 .copy-item.dup { cursor: default; opacity: 0.6; }
+/* 자료 줄 끌어다 놓기 */
+.wk-sec .file-row[draggable=true] { cursor: grab; }
+.file-row.dragging { opacity: 0.4; }
+.wk-sec .file-row.drop-before { box-shadow: 0 -3px 0 var(--primary); }
+.wk-sec .file-row.drop-after { box-shadow: 0 3px 0 var(--primary); }
+.wk-sec.drop-into { border-color: var(--primary); background: var(--primary-weak); }
+.wk-dot.drop-into { border: 2px solid var(--primary); background: var(--primary-weak); }
 .wk-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 16px; font-size: 13px; color: var(--text-3); }
 .wk-sec .file-row + .file-row { padding-top: 14px; border-top: 1px dashed var(--line); }
 .wk-sec.flash { animation: wk-flash 1.2s ease-out; }

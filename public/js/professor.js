@@ -208,7 +208,75 @@
     return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반'), parts) : null;
   }
 
+  // ── 자료 줄 끌어다 놓기: 같은 주차 안에서 순서를 바꾸거나 다른 주차 칸·주차 동그라미에 놓아 주차를 옮긴다 ──
+  let dragging = null; // 지금 끌고 있는 자료 { code, title }
+  const weekNum = (f) => (Number(f.week) > 0 ? Number(f.week) : null);
+  const clearDropMarks = () => document.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((el) => el.classList.remove('drop-before', 'drop-after', 'drop-into'));
+
+  async function dropFile(week, before) {
+    const item = dragging;
+    dragging = null;
+    clearDropMarks();
+    if (!item || item.code === before) return;
+    try {
+      await api('/api/lectures/' + item.code + '/meta', { method: 'PUT', body: { week, before } });
+      await loadList();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  /** 주차 칸·주차 동그라미에 놓으면 그 주차의 맨 끝으로 간다 */
+  function dropZone(el, week) {
+    el.addEventListener('dragover', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      if (!el.querySelector('.drop-before, .drop-after')) el.classList.add('drop-into');
+    });
+    el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('drop-into'); });
+    el.addEventListener('drop', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      dropFile(week, null);
+    });
+    return el;
+  }
+
   function fileRow(lec, subj, course) {
+    const row = fileRowBody(lec, subj, course);
+    row.draggable = true;
+    row.title = '끌어서 순서나 주차를 바꿀 수 있어요';
+    row.querySelectorAll('a').forEach((a) => { a.draggable = false; }); // 링크가 아니라 줄 전체가 끌리게
+    row.addEventListener('dragstart', (e) => {
+      if (P.busy) return e.preventDefault();
+      dragging = { code: lec.code, title: lec.title };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', lec.title);
+      setTimeout(() => row.classList.add('dragging'), 0);
+      return null;
+    });
+    row.addEventListener('dragend', () => { dragging = null; row.classList.remove('dragging'); clearDropMarks(); });
+    const half = (e) => { const r = row.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; };
+    row.addEventListener('dragover', (e) => {
+      if (!dragging || dragging.code === lec.code) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearDropMarks();
+      row.classList.add(half(e) ? 'drop-before' : 'drop-after');
+    });
+    row.addEventListener('drop', (e) => {
+      if (!dragging || dragging.code === lec.code) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // 위쪽 절반에 놓으면 이 자료 앞, 아래쪽 절반이면 이 주차의 다음 자료 앞(없으면 맨 끝)
+      const group = course.files.filter((f) => weekNum(f) === weekNum(lec) && f.code !== dragging.code);
+      const next = group[group.findIndex((f) => f.code === lec.code) + 1];
+      dropFile(weekNum(lec), half(e) ? lec.code : next ? next.code : null);
+    });
+    return row;
+  }
+
+  function fileRowBody(lec, subj, course) {
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         // 제목을 눌러도 수업 화면이 열린다
@@ -361,7 +429,8 @@
       Array.from({ length: maxWeek }, (_, i) => {
         const w = i + 1;
         const state = weekState(groups.get(w), nextFile);
-        return h('button', {
+        // 자료 줄을 주차 동그라미에 놓으면 그 주차로 옮겨진다
+        return dropZone(h('button', {
           class: 'wk-dot ' + state + (picked === w ? ' picked' : ''), type: 'button', role: 'listitem', 'aria-current': picked === w ? 'true' : null,
           title: w + '주차 · ' + WEEK_STATE_TEXT[state] + '',
           'aria-label': w + '주차, ' + WEEK_STATE_TEXT[state],
@@ -378,7 +447,7 @@
             renderMain();
             return jumpToWeek(course, w);
           },
-        }, String(w).padStart(2, '0'));
+        }, String(w).padStart(2, '0')), w);
       }));
     // 눌러서 온 빈 주차는 자료가 없어도 목록에 칸을 둔다
     const shown = P.emptyWeek && P.emptyWeek.course === course.code && !groups.has(P.emptyWeek.week) ? P.emptyWeek.week : null;
@@ -386,15 +455,15 @@
     const sections = order.map((w) => {
       const files = groups.get(w) || [];
       if (!files.length) {
-        return h('section', { class: 'wk-sec', id: weekId(course, w) },
+        return dropZone(h('section', { class: 'wk-sec', id: weekId(course, w) },
           h('div', { class: 'wk-head' }, h('b', null, w + '주차'), h('span', { class: 'st' }, WEEK_STATE_TEXT.empty)),
           h('div', { class: 'wk-empty' },
             h('span', null, '이 주차에는 아직 자료가 없어요. 이미 올린 자료는 "편집"에서 이 주차로 옮길 수 있어요.'),
-            h('button', { class: 'btn sm', type: 'button', onclick: () => { if (P.adding !== course.code) toggleAdd(course.code); } }, icon('upload', 15), '자료 추가')));
+            h('button', { class: 'btn sm', type: 'button', onclick: () => { if (P.adding !== course.code) toggleAdd(course.code); } }, icon('upload', 15), '자료 추가'))), w);
       }
       const state = w === null ? null : weekState(files, nextFile);
       const folded = isFolded(course, w);
-      return h('section', { class: 'wk-sec' + (folded ? ' folded' : ''), id: weekId(course, w) },
+      return dropZone(h('section', { class: 'wk-sec' + (folded ? ' folded' : ''), id: weekId(course, w) },
         h('button', {
           class: 'wk-head', type: 'button', 'aria-expanded': String(!folded),
           title: folded ? '펼치기' : '접기',
@@ -405,7 +474,7 @@
           // 접혀 있으면 자료 제목을 한 줄로 보여 준다
           folded ? h('span', { class: 'wk-titles' }, files.map((f) => f.title).join(' · ')) : (files.length > 1 ? h('span', null, '자료 ' + files.length + '개') : null),
           state ? h('span', { class: 'st ' + state }, WEEK_STATE_TEXT[state]) : null),
-        folded ? null : files.map((lec) => fileRow(lec, subj, course)));
+        folded ? null : files.map((lec) => fileRow(lec, subj, course))), w);
     });
     const keys = order.map((w) => foldKey(course, w));
     const allFolded = keys.every((k) => P.folded.has(k));
