@@ -171,7 +171,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.copy': '분반 자료 복사', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
+    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -267,7 +267,9 @@
         h('span', { class: 'page-tag' }, 'p.' + c.slideNo),
         h('span', { class: 'q' }, c.question),
         c.status === 'no_source' ? h('span', { class: 'pill warn' }, '자료에 없음') : null,
+        c.flag ? h('span', { class: 'pill danger', title: '교수가 수업 화면에서 붙인 표시예요' }, '! 수업태도 불량') : null,
         h('span', { class: 'count' }, icon('users', 13), c.members.length + '명')),
+      c.flag ? h('p', { class: 'small', style: 'margin-top:6px;color:var(--danger)' }, '교수 표시 · ' + timeText(c.flag.at) + (c.flag.note ? ' · 메모: ' + c.flag.note : ' · 메모 없음')) : null,
       h('div', { style: 'margin-top:8px' },
         memberRow(c, c.members[0], true),
         others.length

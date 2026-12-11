@@ -1,7 +1,7 @@
 /* 교수 화면 ②: 발표 모드 + 실시간 질문 + 수업 후 리포트 */
 (function () {
   'use strict';
-  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, openQrModal, qrSvg, baseUrls } = CH;
+  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, openQrModal, qrSvg, baseUrls, modal } = CH;
 
   const code = (location.pathname.split('/')[2] || '').toUpperCase();
   const base = '/api/lectures/' + code;
@@ -237,8 +237,42 @@
 
   // ───────────────────────── 실시간 질문 ─────────────────────────
 
+  /** 질문 옆의 작은 느낌표: "수업태도 불량" 표시와 메모. 학생에게는 보이지 않고, 누구인지는 관리자가 작성자 확인으로 본다. */
+  function flagButton(c) {
+    const on = Boolean(c.flag);
+    return h('button', {
+      class: 'q-flag' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on ? 'true' : 'false',
+      'aria-label': on ? '수업태도 불량 표시됨 (눌러서 메모 보기·지우기)' : '수업태도 불량으로 표시',
+      title: on ? '수업태도 불량 표시됨' + (c.flag.note ? ' · ' + c.flag.note : '') : '수업태도 불량으로 표시',
+      onclick: (e) => { e.stopPropagation(); openFlag(c); },
+    }, '!');
+  }
+
+  function openFlag(c) {
+    modal('수업태도 불량 표시', (box, close) => {
+      const note = h('textarea', { class: 'input', rows: '3', maxlength: '200', placeholder: '메모 (선택) 예: 수업과 관계없는 장난 질문', 'aria-label': '메모' });
+      note.value = c.flag ? c.flag.note : '';
+      const send = async (body, done) => {
+        const data = await act('flag:' + c.id, () => api(base + '/clusters/' + c.id + '/flag', { method: 'POST', body }), done);
+        if (data) close();
+      };
+      const form = h('form', { class: 'course-form' },
+        h('p', { class: 'small' }, '"' + c.question + '"'),
+        h('p', { class: 'tiny muted' }, '이 표시와 메모는 교수 화면과 관리자 화면에만 보여요. 학생에게는 보이지 않고, 누가 쓴 질문인지는 관리자가 작성자 확인으로 볼 수 있어요.'),
+        h('label', { class: 'field' }, h('span', null, '메모'), note),
+        h('div', { class: 'row', style: 'justify-content:flex-end' },
+          c.flag ? h('button', { class: 'btn danger', type: 'button', style: 'margin-right:auto', onclick: () => send({ on: false }, '표시를 지웠어요.') }, '표시 지우기') : null,
+          h('button', { class: 'btn', type: 'button', onclick: close }, '취소'),
+          h('button', { class: 'btn primary', type: 'submit' }, c.flag ? '메모 저장' : '표시하기')));
+      form.addEventListener('submit', (e) => { e.preventDefault(); send({ on: true, note: note.value }, '수업태도 불량으로 표시했어요.'); });
+      box.append(form);
+      setTimeout(() => note.focus(), 0);
+    });
+  }
+
   function clusterTags(c) {
     const tags = [];
+    if (c.flag) tags.push(h('span', { class: 'pill danger', title: c.flag.note || '메모 없음' }, '! 수업태도 불량'));
     if (c.pinned) tags.push(h('span', { class: 'pill live' }, '교수 답변 고정'));
     else if (c.status === 'no_source') tags.push(h('span', { class: 'pill warn' }, '자료에 없음'));
     else if (c.offSlide) tags.push(h('span', { class: 'pill warn', title: '강의자료에 없는 내용이라 AI가 일반 지식으로 답했어요' }, '자료에 없음 · AI 답변'));
@@ -357,7 +391,8 @@
       h('div', { class: 'q-line' },
         h('span', { class: 'page-tag' }, 'p.' + c.slideNo),
         h('span', { class: 'q' }, c.question),
-        h('span', { class: 'count' }, icon('users', 13), c.count + '명')),
+        h('span', { class: 'count' }, icon('users', 13), c.count + '명'),
+        flagButton(c)),
       h('div', { class: 'q-meta' }, clusterTags(c)),
       P.openQ === c.id ? clusterDetail(c) : null)));
     els.panelBody.scrollTop = keep;

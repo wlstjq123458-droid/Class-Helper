@@ -576,6 +576,16 @@ route('POST', api('/clusters/(q\\d+)/pin'), async ({ req, params }) => {
   return classroom.dashboard(lecture);
 });
 
+// 질문에 "수업태도 불량" 표시와 메모 붙이기·지우기 (교수만). 메모 내용은 동작 기록에 남기지 않는다.
+route('POST', api('/clusters/(q\\d+)/flag'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  const result = classroom.flagCluster(lecture, params[1], { on: body.on !== false, note: body.note });
+  if (!result.ok) throw httpError(400, result.message);
+  logger.log('cluster.flag', { lecture: lecture.code, cluster: params[1], on: body.on !== false });
+  return classroom.dashboard(lecture);
+});
+
 // 객관식 문제: 내기·마감·정답 공개·삭제는 교수, 답하기는 입장한 학생
 route('POST', api('/quizzes'), async ({ req, params }) => {
   const lecture = lectureOr404(params[0]);
@@ -671,7 +681,7 @@ const PROFESSOR_ONLY = [
   ['DELETE', /^\/api\/lectures\/[^/]+$/],
   ['GET', /^\/api\/lectures\/[^/]+\/dashboard$/],
   ['POST', /^\/api\/lectures\/[^/]+\/(session|simulate)$/],
-  ['POST', /^\/api\/lectures\/[^/]+\/clusters\/[^/]+\/pin$/],
+  ['POST', /^\/api\/lectures\/[^/]+\/clusters\/[^/]+\/(pin|flag)$/], // 교수 답변, 수업태도 표시
   ['POST', /^\/api\/lectures\/[^/]+\/quizzes(\/[^/]+)?$/], // 문제 내기, 마감·정답 공개·삭제 (답하기 …/answer 는 학생)
   ['GET', /^\/api\/eclass\//],
 ];

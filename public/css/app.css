@@ -292,6 +292,10 @@ body.student { background: #ececef; }
 .q-row.alert { background: #fff8f8; }
 .q-line { display: flex; gap: 8px; align-items: flex-start; }
 .q-line .q { flex: 1; font-weight: 600; font-size: 14px; }
+/* 질문 옆의 작은 느낌표: 수업태도 불량 표시 */
+.q-flag { flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--surface); font-size: 12px; font-weight: 800; line-height: 1; color: var(--text-3); cursor: pointer; }
+.q-flag:hover { border-color: var(--danger); color: var(--danger); }
+.q-flag.on { border-color: var(--danger); background: var(--danger); color: #fff; }
 .q-meta { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; align-items: center; }
 .q-open { margin-top: 9px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 14px; cursor: default; }
 .q-open .lbl { font-size: 11px; font-weight: 700; color: var(--text-3); margin-bottom: 2px; }
