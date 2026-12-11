@@ -832,14 +832,28 @@
     }
     step('저장하는 중…');
     const { title, week } = titleFromName(name);
-    const made = await api('/api/lectures', { method: 'POST', body: { courseCode, title, week, source: 'pdf', pages } });
+    const send = (force) => api('/api/lectures', { method: 'POST', body: { courseCode, title, week, source: 'pdf', pages, force } });
+    let made;
+    let forced = false; // 분석에 실패했지만 그래도 등록한 자료
+    try {
+      made = await send(false);
+    } catch (err) {
+      // 글을 뽑지 못한 PDF(스캔본 등): 그래도 등록할지 묻는다. 등록하면 발표 화면에는 PDF 가 보이고 AI 는 이 자료로 답하지 못한다.
+      if (err.reason !== 'no_text') throw err;
+      step('분석에 실패했어요.');
+      const ok = await confirmBox('분석에 실패하였습니다', '"' + name + '"에서 글을 거의 읽지 못했어요. 그래도 등록하시겠습니까? 등록하면 수업 화면에는 PDF가 그대로 보이지만, AI는 이 자료를 근거로 답하지 못해요.', '그래도 등록');
+      if (!ok) throw new Error('분석에 실패해서 등록하지 않았어요.');
+      step('저장하는 중…');
+      made = await send(true);
+      forced = true;
+    }
     let pdfSaved = true;
     try {
       await api('/api/lectures/' + made.lecture.code + '/pdf', { method: 'PUT', raw: blob, contentType: 'application/pdf' });
     } catch (err) {
       pdfSaved = false;
     }
-    return { lecture: made.lecture, analysis: made.analysis, pdfSaved };
+    return { lecture: made.lecture, analysis: made.analysis, pdfSaved, forced };
   }
 
   const panel = (function buildPanel() {
@@ -1046,7 +1060,7 @@
           return h('div', { class: 'file-row' },
             h('div', { class: 'info' },
               h('div', { class: 't' }, icon('check', 15), ' ', lectureLine(r.lecture)),
-              h('div', { class: 's' }, r.analysis.length + '쪽 · 글이 있는 쪽 ' + withText + '/' + r.analysis.length + (r.pdfSaved === false ? ' · PDF 원본 저장은 실패해서 발표 화면에는 글만 표시돼요' : ''))),
+              h('div', { class: 's' }, r.analysis.length + '쪽 · ' + (r.forced ? '분석 실패 · 글 없이 등록했어요' : '글이 있는 쪽 ' + withText + '/' + r.analysis.length) + (r.pdfSaved === false ? ' · PDF 원본 저장은 실패해서 발표 화면에는 글만 표시돼요' : ''))),
             h('a', { class: 'btn primary sm', href: '/p/' + r.lecture.code }, icon('screen', 16), '수업 화면 열기'),
             h('a', { class: 'btn sm', href: '/p/' + r.lecture.code + '/edit' }, icon('edit', 16), '자료 수정'));
         })) : null);

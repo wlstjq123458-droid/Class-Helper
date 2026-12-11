@@ -384,7 +384,11 @@ route('POST', /^\/api\/lectures$/, async ({ req, guest, viewer }) => {
     }
   }
   const made = classroom.createLectureFromPages(course, body);
-  if (!made.ok) throw httpError(400, made.message);
+  if (!made.ok) {
+    const err = httpError(400, made.message);
+    err.reason = made.reason; // 'no_text': 글을 뽑지 못한 PDF. 화면이 "그래도 등록할까요?"를 묻는다
+    throw err;
+  }
   setOwner(made.lecture, viewer);
   logger.log('lecture.create', {
     lecture: made.lecture.code,
