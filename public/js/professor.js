@@ -195,19 +195,6 @@
 
   const fileKey = (lec) => (lec.week || '') + '|' + tight(lec.title);
 
-  /** 같은 과목의 다른 분반은 이 자료를 어디까지 나갔는지 (자료 이름이 같은 것끼리 짝짓는다) */
-  function otherSections(lec, subj, course) {
-    const key = fileKey(lec);
-    const parts = subj.courses.filter((c) => c !== course).map((c) => {
-      const f = c.files.find((x) => fileKey(x) === key);
-      if (!f) return null;
-      const p = prog(f);
-      const text = f.status === 'live' ? '수업 중 p.' + f.currentSlide : p.done ? '끝까지' : p.reached ? 'p.' + p.reached + '까지' : '수업 전';
-      return h('span', { class: 'oth' + (f.status === 'live' ? ' live' : '') }, sectionLabel(c) + ' (' + text + ')');
-    }).filter(Boolean);
-    return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반:'), parts) : null;
-  }
-
   // ── 자료 줄 끌어다 놓기: 같은 주차 안에서 순서를 바꾸거나 다른 주차 칸·주차 동그라미에 놓아 주차를 옮긴다 ──
   let dragging = null; // 지금 끌고 있는 자료 { code, title }
   const weekNum = (f) => (Number(f.week) > 0 ? Number(f.week) : null);
@@ -303,7 +290,6 @@
   function fileRowBody(lec, subj, course) {
     const p = prog(lec);
     const meta = (ic, text) => h('span', { class: 'm' }, icon(ic, 14), text);
-    const others = otherSections(lec, subj, course);
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
         // 제목을 눌러도 수업 화면이 열린다
@@ -312,8 +298,7 @@
         // 진도는 수업을 한 번이라도 한 자료에만 보인다
         lec.status === 'live' || p.reached ? fileProgress(lec) : null),
       h('a', { class: 'btn sm primary', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
-      rowMenu(lec, course),
-      others ? h('div', { class: 'row-foot' }, others) : null);
+      rowMenu(lec, course));
   }
 
   /** "편집": 올린 자료의 주차를 정하고, 같은 주차 안에서 순서를 위·아래로 옮긴다 */

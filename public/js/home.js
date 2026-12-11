@@ -132,7 +132,7 @@
     const student = r === 'student';
     const button = h('button', { class: 'btn block', type: 'button', style: 'min-height:44px' }, icon('users', 16), student ? '게스트로 학생 화면 둘러보기' : '게스트로 교수 화면 둘러보기');
     // 버튼을 누르면 이름을 적는 칸이 나오고, 이름을 적어야 들어간다
-    const name = h('input', { class: 'input', type: 'text', maxlength: '20', autocomplete: 'off', placeholder: '이름 (한글·영문 2~20자)', 'aria-label': '게스트 이름' });
+    const name = h('input', { class: 'input', type: 'text', maxlength: '20', autocomplete: 'off', placeholder: '이름 (한글·영문·숫자 2~20자)', 'aria-label': '게스트 이름' });
     const enter = h('button', { class: 'btn primary', type: 'submit', style: 'min-height:44px;flex:none' }, '들어가기');
     const nameForm = h('form', { class: 'home-guest-name', hidden: true, style: 'display:none;gap:8px;margin-top:8px' }, name, enter);
     button.addEventListener('click', () => {
@@ -144,8 +144,8 @@
     nameForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const typed = name.value.replace(/\s+/g, ' ').trim();
-      if (!/^[가-힣a-zA-Z ]{2,20}$/.test(typed)) {
-        toast('이름을 한글이나 영문 2~20자로 적어 주세요.', 'error');
+      if (!/^[가-힣a-zA-Z0-9 ]{2,20}$/.test(typed)) {
+        toast('이름을 한글·영문·숫자 2~20자로 적어 주세요.', 'error');
         name.focus();
         return;
       }

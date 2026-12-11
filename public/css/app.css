@@ -982,7 +982,4 @@ button.wk-head:hover b { color: var(--text); }
 .row-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 4px; background: none; font: inherit; font-size: 13.5px; text-align: left; color: var(--text); cursor: pointer; }
 .row-menu-item:hover, .row-menu-item:focus-visible { background: var(--surface-2); }
 .row-menu-item.danger { color: var(--danger); }
-.row-foot { flex-basis: 100%; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
-.row-foot .oth-line { margin-top: 0; font-size: 13px; }
-.row-foot .oth + .oth::before { content: ','; margin-right: 4px; }
 .wk-empty { padding: 14px 16px; }
