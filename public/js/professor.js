@@ -1,7 +1,7 @@
 /* 교수 화면 ①: 강의(과목·분반) 목록, 강의 추가, 강의자료 여러 개 올리기 */
 (function () {
   'use strict';
-  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, modal, openQrModal, confirmBox } = CH;
+  const { h, clear, icon, api, toast, courseLine, lectureLine, statusPill, modal, confirmBox } = CH;
 
   const listEl = document.getElementById('list');
   const PDF_LIMIT = 40 * 1024 * 1024;
@@ -208,23 +208,61 @@
     return parts.length ? h('div', { class: 'oth-line' }, h('span', null, '다른 분반'), parts) : null;
   }
 
-  function isFocusFile(lec, course) {
-    const live = course.files.find((f) => f.status === 'live');
-    return live ? live === lec : nextFileOf(course.files) === lec;
-  }
-
   function fileRow(lec, subj, course) {
     const sample = lec.source === 'sample';
     return h('div', { class: 'file-row' },
       h('div', { class: 'info' },
-        h('div', { class: 't' }, lec.title, ' ', statusPill(lec.status)),
+        // 제목을 눌러도 수업 화면이 열린다
+        h('div', { class: 't' }, h('a', { class: 'file-title', href: '/p/' + lec.code, title: '수업 화면 열기' }, lec.title), ' ', statusPill(lec.status)),
         h('div', { class: 's' }, '슬라이드 ' + lec.slideCount + '쪽 · 입장 ' + lec.joined + '명 · 질문 ' + lec.questions + '건'),
         fileProgress(lec),
         otherSections(lec, subj, course)),
-      // 빨간 버튼은 분반에서 하나만: 수업 중인 자료, 없으면 다음에 수업할 자료
-      h('a', { class: 'btn sm' + (isFocusFile(lec, course) ? ' primary' : ''), href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
+      h('a', { class: 'btn sm primary', href: '/p/' + lec.code }, icon('screen', 16), '수업 화면 열기'),
+      h('button', { class: 'btn sm', type: 'button', title: '주차 설정 · 순서 옮기기', onclick: () => openFileEdit(lec, course) }, icon('edit', 16), '편집'),
       sample ? null : h('a', { class: 'btn sm', href: '/p/' + lec.code + '/edit' }, icon('edit', 16), '자료 수정'),
       h('button', { class: 'btn danger sm', 'aria-label': lec.title + ' 삭제', onclick: () => removeFile(lec) }, icon('trash', 16)));
+  }
+
+  /** "편집": 올린 자료의 주차를 정하고, 같은 주차 안에서 순서를 위·아래로 옮긴다 */
+  function openFileEdit(lec, course) {
+    if (P.busy) return toast('강의자료를 올리는 중이에요. 끝난 뒤에 눌러 주세요.', 'error');
+    return modal('자료 편집', (box, close) => {
+      const weekOf = (f) => (Number(f.week) > 0 ? Number(f.week) : null);
+      const siblings = course.files.filter((f) => weekOf(f) === weekOf(lec));
+      const at = siblings.findIndex((f) => f.code === lec.code);
+      const weekInput = h('input', { class: 'input', type: 'number', min: '1', max: '30', step: '1', inputmode: 'numeric', placeholder: '주차 미지정', value: weekOf(lec) || '', 'aria-label': '주차' });
+      const error = h('p', { class: 'notice-bar error', role: 'alert', hidden: true });
+      const save = h('button', { class: 'btn primary', type: 'submit' }, '저장');
+      const send = async (body, doneText) => {
+        error.hidden = true;
+        try {
+          await api('/api/lectures/' + lec.code + '/meta', { method: 'PUT', body });
+          close();
+          toast(doneText);
+          await loadList();
+        } catch (err) {
+          error.textContent = err.message;
+          error.hidden = false;
+        }
+      };
+      const moveBtn = (dir, label, off) => h('button', { class: 'btn sm', type: 'button', disabled: off, onclick: () => send({ move: dir }, '"' + lec.title + '"의 순서를 옮겼어요.') }, label);
+      const form = h('form', { class: 'course-form' },
+        h('p', { class: 'small muted' }, '"' + lec.title + '"'),
+        h('label', { class: 'field' }, h('span', null, '주차 (1~30, 비우면 주차 미지정)'), weekInput),
+        h('div', { class: 'field' }, h('span', null, '순서 (같은 주차 안에서)'),
+          siblings.length > 1
+            ? h('div', { class: 'row' }, moveBtn('up', '위로', at <= 0), moveBtn('down', '아래로', at >= siblings.length - 1), h('span', { class: 'tiny muted' }, siblings.length + '개 중 ' + (at + 1) + '번째'))
+            : h('p', { class: 'tiny muted' }, '이 주차에는 자료가 하나뿐이라 옮길 곳이 없어요.')),
+        error,
+        h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', type: 'button', onclick: close }, '취소'), save));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const v = weekInput.value.trim();
+        send({ week: v === '' ? null : Number(v) }, v === '' ? '주차 미지정으로 바꿨어요.' : v + '주차로 옮겼어요.');
+      });
+      box.append(form);
+      setTimeout(() => weekInput.focus(), 0);
+    });
   }
 
   // ── 주차별 보기: 맨 위 주차 번호 줄 + 자료가 있는 주차만 묶어서 ──
@@ -289,7 +327,7 @@
               return jumpToWeek(course, w);
             }
             if (P.adding !== course.code) toggleAdd(course.code);
-            toast('파일 이름에 "' + w + '주차"를 넣어 올리면 ' + w + '주차로 들어가요. (예: ' + w + '주차_강의자료.pdf)');
+            toast('파일 이름에 "' + w + '주차"를 넣어 올리면 ' + w + '주차로 들어가요. 이미 올린 자료는 "편집"에서 주차를 바꿀 수 있어요.');
             return null;
           },
         }, String(w).padStart(2, '0'));
@@ -458,10 +496,6 @@
         h('h2', null, subj.name),
         sectionPicker(subj, course),
         h('div', { class: 'pv-actions' },
-        h('button', {
-          class: 'btn sm', disabled: !course.files.length, title: course.files.length ? '' : '강의자료를 먼저 올려 주세요',
-          onclick: () => openQrModal({ joinCode: course.code, courseName: course.courseName, section: course.section }),
-        }, icon('qr', 16), 'QR'),
         h('button', { class: 'btn sm' + (open ? ' on' : ''), 'aria-expanded': open ? 'true' : 'false', onclick: () => toggleAdd(course.code) }, icon('upload', 16), open ? '자료 추가 닫기' : '자료 추가'),
         h('button', { class: 'btn danger sm', 'aria-label': '삭제: 분반만 지울지 강의 전체를 지울지 고르기', title: '삭제', onclick: () => openRemoveModal(subj, course) }, icon('trash', 16)))),
       P.secAdd ? secForm : null,

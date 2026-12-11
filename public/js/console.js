@@ -241,6 +241,7 @@
     const tags = [];
     if (c.pinned) tags.push(h('span', { class: 'pill live' }, '교수 답변 고정'));
     else if (c.status === 'no_source') tags.push(h('span', { class: 'pill warn' }, '자료에 없음'));
+    else if (c.offSlide) tags.push(h('span', { class: 'pill warn', title: '강의자료에 없는 내용이라 AI가 일반 지식으로 답했어요' }, '자료에 없음 · AI 답변'));
     else if (c.status === 'pending') tags.push(h('span', { class: 'pill' }, '답변 생성 중'));
     if (c.needsProfessor) tags.push(h('span', { class: 'pill danger' }, '교수 확인 필요'));
     if (c.understood) tags.push(h('span', { class: 'tiny muted' }, '이해 ' + c.understood));
@@ -268,7 +269,7 @@
       // AI 답변은 고치지 않는다: 읽기만 하게 보여 주고, 교수 답변은 그 아래에 따로 적는다
       if (aiAnswer) {
         box.append(
-          h('div', { class: 'lbl' }, (aiAnswer.scope === 'followup' ? 'AI 보충 설명' : 'AI 답변') + ' (그대로 둬요)'),
+          h('div', { class: 'lbl' }, (aiAnswer.scope === 'followup' ? 'AI 보충 설명' : aiAnswer.scope === 'general' ? 'AI 답변(강의자료에 없는 내용)' : 'AI 답변') + ' (그대로 둬요)'),
           h('div', { class: 'ai-keep' }, aiAnswer.text));
       }
       box.append(
@@ -286,7 +287,7 @@
       setTimeout(() => ta.focus(), 0);
       return box;
     }
-    box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : (c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
+    box.append(h('div', { class: 'lbl' }, c.answer ? (c.answer.engine === 'professor' ? '교수 답변' : (c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : c.answer.scope === 'general' ? 'AI 답변(강의자료에 없는 내용 · 일반 지식)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((p) => 'p.' + p).join(', ') : '')) : '답변'));
     box.append(h('div', null, c.answer ? c.answer.text : c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 직접 답변을 적어 고정할 수 있어요.'));
     if (c.detail) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '풀어 쓴 설명 ("아직 모르겠어요"를 누른 학생에게 보임)'), h('div', null, c.detail.text));
     if (c.professor) box.append(h('div', { class: 'lbl', style: 'margin-top:8px' }, '교수 답변 (AI 답변 아래에 따로 보임)'), h('div', null, c.professor.text));
@@ -304,11 +305,11 @@
   const MANY = 3; // "여러 명": 같은 질문으로 묶인 학생 수 (학생 화면의 "모두의 질문"과 같은 기준)
   const FILTERS = {
     noanswer: {
-      label: 'AI가 답변 못한 질문',
-      // 자료에서 근거를 찾지 못한 질문. 그 밖에 "교수 확인 필요"로 남은 질문(Claude 가 자료에 없다고 본 질문 등)도 여기에 넣는다.
+      label: '강의자료에 없는 질문',
+      // 자료에서 근거를 찾지 못한 질문(AI 가 일반 지식으로 답한 것도, 답하지 못한 것도). 그 밖에 "교수 확인 필요"로 남은 질문(Claude 가 자료에 없다고 본 질문 등)도 여기에 넣는다.
       test: (c) => c.status === 'no_source' || (c.needsProfessor && c.confused + c.still === 0),
       sort: (a, b) => b.count - a.count || b.createdAt - a.createdAt,
-      empty: ['AI가 답변하지 못한 질문이 없어요', '강의자료에서 근거를 찾지 못해 AI가 답하지 않은 질문이 여기에 모여요. 교수님이 직접 답할 수 있어요.'],
+      empty: ['강의자료에 없는 질문이 없어요', '강의자료에서 근거를 찾지 못한 질문이 여기에 모여요. AI가 일반 지식으로 답했더라도 여기에 보이고, 교수님이 직접 답할 수 있어요.'],
     },
     confused: {
       label: '이해가 잘 안돼요',
@@ -697,7 +698,7 @@
         return h('div', { class: 'rv-answer none' }, c.status === 'pending' ? '답변을 만들고 있어요.' : '강의자료에서 답을 찾지 못해 AI가 답하지 않았어요. 수업 화면에서 직접 답변을 적어 줄 수 있어요.');
       }
       return h('div', { class: 'rv-answer' },
-        h('div', { class: 'lbl' }, (c.answer.engine === 'professor' ? '교수 답변' : c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((no) => 'p.' + no).join(', ') : '')),
+        h('div', { class: 'lbl' }, (c.answer.engine === 'professor' ? '교수 답변' : c.answer.scope === 'followup' ? 'AI 보충 설명(앞선 답변에 나온 말)' : c.answer.scope === 'general' ? 'AI 답변(강의자료에 없는 내용 · 일반 지식)' : 'AI 답변') + (c.answer.sources.length ? ' · 근거 ' + c.answer.sources.map((no) => 'p.' + no).join(', ') : '')),
         h('div', { class: 'txt' }, c.answer.text),
         c.professor ? h('div', { class: 'lbl', style: 'margin-top:10px' }, '교수 답변') : null,
         c.professor ? h('div', { class: 'txt' }, c.professor.text) : null);

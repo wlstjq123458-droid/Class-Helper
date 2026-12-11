@@ -414,6 +414,16 @@ route('PUT', api('/slides'), async ({ req, params }) => {
   return { lecture: classroom.lectureSummary(lecture), analysis: result.analysis };
 });
 
+// 강의 관리 화면의 "편집": 자료의 주차 설정, 같은 주차 안에서 순서 옮기기 (자료의 주인만: ownerGuard 의 PUT)
+route('PUT', api('/meta'), async ({ req, params }) => {
+  const lecture = lectureOr404(params[0]);
+  const body = await readJson(req);
+  const result = classroom.updateMeta(lecture, { week: body.week, move: body.move });
+  if (!result.ok) throw httpError(400, result.message);
+  logger.log('lecture.meta', { lecture: lecture.code, week: lecture.week || null, move: body.move || undefined });
+  return { lecture: classroom.lectureSummary(lecture) };
+});
+
 // 학생
 route('GET', api('/state'), ({ req, params, query }) => {
   const lecture = lectureOr404(params[0]);
@@ -630,7 +640,7 @@ const PROFESSOR_ONLY = [
   ['POST', /^\/api\/sample-course$/], // 샘플 데이터 추가
   ['DELETE', /^\/api\/courses\/[^/]+$/],
   ['POST', /^\/api\/lectures$/],
-  ['PUT', /^\/api\/lectures\/[^/]+\/(pdf|slides)$/],
+  ['PUT', /^\/api\/lectures\/[^/]+\/(pdf|slides|meta)$/],
   ['DELETE', /^\/api\/lectures\/[^/]+$/],
   ['GET', /^\/api\/lectures\/[^/]+\/dashboard$/],
   ['POST', /^\/api\/lectures\/[^/]+\/(session|simulate)$/],
@@ -792,8 +802,8 @@ const PRICE_PER_MTOK = Object.fromEntries(ai.MODEL_CHOICES.map((m) => [m.id, m.p
 // 화면(UI) 스타일. 기본 화면(app.css)은 그대로 두고, 고른 스타일의 파일을 /theme.css 로 덧붙여 내려 준다.
 // 스타일을 더 만들려면 public/css 에 파일을 추가하고 이 목록에 한 줄을 더한다.
 const THEMES = [
-  { id: 'default', name: '기본', note: '처음부터 쓰던 파란색 화면이에요.', file: null, colors: ['#3d5af1', '#edf0ff', '#f4f5f9'] },
-  { id: 'dsu', name: 'DSU 레드', note: '학교 색에 맞춘 빨간색 화면이에요.', file: 'theme-dsu.css', colors: ['#a3162e', '#fbeaed', '#f7f4f4'] },
+  { id: 'default', name: '기본', note: '흰 윗줄에 학교 색 버튼을 쓰는 화면이에요.', file: null, colors: ['#a3162e', '#fbeef0', '#ffffff'] },
+  { id: 'dsu', name: 'DSU 레드', note: '교수·학생 화면의 윗줄까지 학교 색으로 채운 화면이에요.', file: 'theme-dsu.css', colors: ['#a3162e', '#fbeaed', '#f7f4f4'] },
 ];
 const currentTheme = () => THEMES.find((t) => t.id === store.getSetting('theme')) || THEMES[0];
 const themeInfo = () => ({ theme: currentTheme().id, themes: THEMES.map(({ id, name, note, colors }) => ({ id, name, note, colors })) });
@@ -885,7 +895,7 @@ route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
     };
   });
   const blank = () => ({ calls: 0, input: 0, output: 0, total: 0, cost: 0 });
-  const real = { ...blank(), byKind: { answer: blank(), followup: blank(), detail: blank(), note: blank(), study: blank() }, costKnown: true };
+  const real = { ...blank(), byKind: { answer: blank(), followup: blank(), general: blank(), detail: blank(), note: blank(), study: blank() }, costKnown: true, unknownModels: [] };
   const mock = blank();
   const days = [];
   for (const date of logger.dates().slice().reverse()) {
@@ -900,7 +910,11 @@ route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
       }
       const price = PRICE_PER_MTOK[e.model];
       const cost = price ? ((t.input || 0) * price[0] + (t.output || 0) * price[1]) / 1e6 : 0;
-      if (!price) real.costKnown = false;
+      if (!price) {
+        real.costKnown = false; // 가격표(ai.MODEL_CHOICES)에 없는 모델로 한 호출: 토큰은 세지만 비용은 0 으로 들어간다
+        const name = String(e.model || '이름 없는 모델').slice(0, 60);
+        if (!real.unknownModels.includes(name) && real.unknownModels.length < 5) real.unknownModels.push(name);
+      }
       for (const bucket of [real, day, real.byKind[e.kind] || (real.byKind[e.kind] = blank())]) {
         bucket.calls++;
         bucket.input += t.input || 0;

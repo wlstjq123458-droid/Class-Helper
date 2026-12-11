@@ -195,7 +195,7 @@
       ].filter(Boolean).join(' ');
     }
     if (e.type === 'ai.call') {
-      const kind = { answer: '첫 답변', followup: '이전 답변 보충', detail: '풀어 쓴 설명', note: '복습 안내문', study: '복습 자료(용어·예시)' }[e.kind] || e.kind;
+      const kind = { answer: '첫 답변', followup: '이전 답변 보충', general: '자료에 없는 질문 답변', detail: '풀어 쓴 설명', note: '복습 안내문', study: '복습 자료(용어·예시)' }[e.kind] || e.kind;
       const t = e.tokens || {};
       return kind + ' · ' + (e.engine === 'claude' ? 'Claude' + (e.model ? ' ' + e.model : '') : '모의 엔진') + ' · 토큰 ' + (t.total || 0) + ' (입력 ' + (t.input || 0) + ' / 출력 ' + (t.output || 0) + (t.estimated ? ', 추정' : '') + ')'
         + (e.found === false ? ' · 자료에 없다고 답함' : '') + (e.fallback ? ' · Claude 실패 후 모의 엔진: ' + e.fallback : '');
@@ -452,7 +452,7 @@
     const u = A.usage;
     if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
     const r = u.real;
-    const kinds = [['answer', '첫 답변'], ['followup', '이전 답변 보충'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문'], ['study', '복습 자료(용어·예시)']];
+    const kinds = [['answer', '첫 답변'], ['followup', '이전 답변 보충'], ['general', '자료에 없는 질문 답변'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문'], ['study', '복습 자료(용어·예시)']];
     const stat = (label, value, sub) => h('div', { class: 'card', style: 'flex:1;min-width:170px' },
       h('div', { class: 'small muted' }, label),
       h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),
@@ -505,7 +505,7 @@
       h('div', { class: 'row wrap', style: 'align-items:stretch;gap:12px' },
         stat('실제 사용 토큰 (Claude)', num(r.total), '입력 ' + num(r.input) + ' · 출력 ' + num(r.output)),
         stat('Claude 호출', num(r.calls) + '회', r.calls ? '호출당 평균 ' + num(r.total / r.calls) + ' 토큰' : '아직 호출이 없어요'),
-        stat('예상 비용', r.calls ? usd(r.cost) : '–', r.costKnown ? '공개 가격표 기준 어림값' : '가격을 모르는 모델이 섞여 있어요'),
+        stat('예상 비용', r.calls ? usd(r.cost) : '–', r.costKnown ? '공개 가격표 기준 어림값' : '가격표에 없는 모델(' + ((r.unknownModels || []).join(', ') || '이름 없음') + ')의 호출은 비용에서 빠졌어요'),
         stat('모의 엔진 호출', num(u.mock.calls) + '회', '실제 토큰은 쓰지 않아요 (추정 ' + num(u.mock.total) + ')')),
       h('h2', { style: 'margin:22px 0 8px' }, '종류별 (Claude)'),
       h('div', { class: 'card' }, h('div', { style: 'overflow-x:auto' }, h('table', { class: 't' },

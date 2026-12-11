@@ -515,9 +515,11 @@
     box.append(h('div', { class: 'answer-head' },
       a.engine === 'professor'
         ? h('span', { class: 'prof' }, icon('check', 13), ' 교수님이 확인한 답변')
-        : (a.scope === 'followup' ? 'AI 보충 설명 · 앞선 답변에 나온 말' : 'AI 답변 · 강의자료 기반') + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
+        : (a.scope === 'followup' ? 'AI 보충 설명 · 앞선 답변에 나온 말' : a.scope === 'general' ? 'AI 답변 · 강의자료에 없는 내용' : 'AI 답변 · 강의자료 기반') + (a.engine === 'mock' ? ' (모의 엔진)' : '')));
     // 강의자료에 없는 말을 앞선 답변을 바탕으로 풀이한 것: 수업 범위 밖일 수 있다고 알린다
     if (a.scope === 'followup' && a.engine !== 'professor') box.append(h('div', { class: 'answer-scope' }, '강의자료에는 없는 말이라, 앞선 답변을 바탕으로 설명했어요.'));
+    // 강의자료에 없는 것을 물은 질문: 일반 지식으로 답한 것이고 교수님께도 전달됐다고 알린다
+    if (a.scope === 'general' && a.engine !== 'professor') box.append(h('div', { class: 'answer-scope' }, '강의자료에는 없는 내용이라 일반적인 설명이에요. 이 질문은 교수님께도 전달했어요.'));
     // 근거 슬라이드가 없는 답(교수님이 직접 적은 답 등)은 sourceChips 가 null 이라, null 을 건너뛰는 CH.add 로 붙인다
     CH.add(box, [h('div', { class: 'answer-text' }, a.text), sourceChips(c, a.sources, where + ':a')]);
     if (a.engine === 'professor') CH.add(box, whichQuestion(c, myText));
@@ -766,7 +768,8 @@
 
   const MARKS = ['①', '②', '③', '④', '⑤'];
   let skew = 0; // 서버 시계와의 차이
-  let quizHidden = null; // 결과를 닫은 문제
+  const QUIZ_FOLD_MS = 3 * 60 * 1000; // 문제가 끝나고 이만큼 지나면 결과를 접어 둔다 (눌러서 다시 펼칠 수 있다)
+  const quizFold = {}; // 학생이 직접 접거나 펼친 문제: { 문제 id: true(접음) | false(펼침) }
   const quizLeft = (q) => (q.status === 'open' && q.endsAt ? Math.max(0, Math.ceil((q.endsAt - (Date.now() + skew)) / 1000)) : null);
   const leftText = (s) => '남은 시간 ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   // 남은 시간은 화면을 다시 그리지 않고 글자만 바꾼다
@@ -780,7 +783,7 @@
 
   function quizCard() {
     const q = S.state.quiz;
-    if (!q || q.id === quizHidden) return null;
+    if (!q) return null;
     if (q.status === 'open') {
       const s = quizLeft(q);
       const busy = S.busy.has('quiz:' + q.id);
@@ -794,9 +797,17 @@
         h('p', { class: 'tiny muted' }, q.mine == null ? '보기를 하나 골라 주세요. 누가 무엇을 골랐는지는 교수님께도 보이지 않아요.' : '답을 보냈어요. 마감 전까지 바꿀 수 있어요.'));
     }
     const total = q.answered;
+    // 끝난 지 3분이 지나면 접어 둔다. 학생이 직접 접거나 펼쳤으면 그대로 둔다.
+    const folded = q.id in quizFold ? quizFold[q.id] : (q.closedFor || 0) >= QUIZ_FOLD_MS;
+    const toggle = () => { quizFold[q.id] = !folded; render(); };
+    if (folded) {
+      return h('section', { class: 'quiz-card closed folded', 'aria-label': '문제 결과 (접힘)' },
+        h('button', { class: 'quiz-fold', type: 'button', 'aria-expanded': 'false', title: '펼치기', onclick: toggle },
+          h('span', { class: 'pill ended' }, '문제 결과'), h('span', { class: 'quiz-fold-q' }, q.text), h('span', { class: 'quiz-fold-more' }, '펼치기')));
+    }
     return h('section', { class: 'quiz-card closed', 'aria-label': '문제 결과' },
       h('div', { class: 'quiz-card-head' }, h('span', { class: 'pill ended' }, '문제 결과'), h('span', { class: 'left' }, '응답 ' + total + '명'),
-        h('button', { class: 'btn ghost sm', type: 'button', 'aria-label': '결과 닫기', onclick: () => { quizHidden = q.id; render(); } }, icon('x', 15))),
+        h('button', { class: 'btn ghost sm', type: 'button', 'aria-expanded': 'true', onclick: toggle }, '접기')),
       h('p', { class: 'quiz-q' }, q.text),
       h('div', { class: 'quiz-rows' }, q.options.map((o, i) => {
         const pct = total ? Math.round((q.counts[i] / total) * 100) : 0;
@@ -837,12 +848,15 @@
         render();
         els.main.scrollTop = 0;
       },
-    }, icon(ic, 16), ' ' + label, id === 'note' && S.noteDot ? h('span', { class: 'dot', 'aria-label': '새 내용' }) : null);
+    }, icon(ic, 16), ' ' + label,
+    id === 'note' && S.noteDot ? h('span', { class: 'dot', 'aria-label': '새 내용' }) : null,
+    // 문제는 질문하기 탭에만 나온다. 다른 탭을 보고 있을 때 문제가 나오면 탭에 점으로 알린다.
+    id === 'ask' && S.tab !== 'ask' && st.quiz && st.quiz.status === 'open' && st.quiz.mine == null ? h('span', { class: 'dot', 'aria-label': '교수님의 문제가 있어요' }) : null);
     clear(els.tabs, tab('ask', '질문하기', 'chat'), tab('all', '모두의 질문', 'users'), tab('note', '복습노트', 'note'));
 
     const keep = els.main.scrollTop;
-    // 교수님이 낸 문제는 어느 탭에 있든 맨 위에 보인다
-    clear(els.main, quizCard(), profNotice(), S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
+    // 교수님이 낸 문제는 질문하기 탭에서만 보인다 (끝나고 3분 뒤에는 접힌다)
+    clear(els.main, S.tab === 'ask' ? quizCard() : null, profNotice(), S.tab === 'ask' ? renderAsk() : S.tab === 'all' ? renderAll() : renderNote());
     els.main.scrollTop = keep;
     els.composer.hidden = S.tab === 'note';
     renderSuggest();
