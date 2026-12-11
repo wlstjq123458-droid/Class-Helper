@@ -529,12 +529,6 @@ body.home { --u: clamp(1px, min(100vw / 1414, 100vh / 704), 1.6px); min-height: 
 .model-choice .d { font-size: 13px; color: var(--text-2); }
 .model-choice .p { font-size: 12px; color: var(--text-2); font-family: var(--mono); }
 
-/* 관리자: 화면(UI) 스타일 고르기의 작은 미리보기 */
-.theme-preview { display: block; height: 74px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.theme-preview .bar { display: block; height: 16px; }
-.theme-preview .body { display: flex; align-items: center; gap: 6px; padding: 10px; }
-.theme-preview .body i { flex: 1; height: 34px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, 0.06); }
-.theme-preview .body b { width: 34px; height: 16px; border-radius: 4px; }
 
 /* ── 진도 (교수 화면의 강의 목록) ── */
 .prog { display: inline-block; flex: none; width: 120px; height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; vertical-align: middle; }
@@ -788,6 +782,7 @@ body.p-screen .toast-wrap { top: 76px; bottom: auto; }
 .wk-head .st.next { color: var(--primary-dark); }
 .wk-head .st.live { color: var(--ok); }
 .wk-sec .file-row { padding: 6px 0 16px; }
+.wk-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0 16px; font-size: 13px; color: var(--text-3); }
 .wk-sec .file-row + .file-row { padding-top: 14px; border-top: 1px dashed var(--line); }
 .wk-sec.flash { animation: wk-flash 1.2s ease-out; }
 @keyframes wk-flash { 0% { background: var(--primary-weak); } 100% { background: transparent; } }

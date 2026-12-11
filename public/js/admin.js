@@ -21,7 +21,6 @@
     accounts: null, // 로그인 계정 목록 (비밀번호는 서버에서도 내려오지 않는다)
     minPassword: 4,
     usage: null, // 토큰 사용량
-    ui: null, // 화면(UI) 스타일 { theme, themes }
     video: null, // 첫 화면 소개 영상 { custom, bytes, at, url, limitMb, storage }
   };
 
@@ -362,10 +361,11 @@
             h('p', { class: 'small muted', style: 'margin-bottom:10px' }, '게스트로 들어온 기록만 최근 ' + data.keepDays + '일치를 남겨요. 학교 와이파이처럼 여러 사람이 같은 주소를 쓰는 곳에서는 주소만으로 한 사람을 가려낼 수 없어요. 어느 질문을 쓴 게스트인지는 "질문·작성자 확인" 탭에서 사유를 적고 봐요.'),
             data.entries.length
               ? h('div', { class: 'guestlog-scroll' }, h('table', { class: 't' },
-                h('thead', null, h('tr', null, h('th', null, '시간'), h('th', null, '구분'), h('th', null, '접속 주소 (IP)'), h('th', null, '횟수'))),
+                h('thead', null, h('tr', null, h('th', null, '시간'), h('th', null, '구분'), h('th', null, '적은 이름'), h('th', null, '접속 주소 (IP)'), h('th', null, '횟수'))),
                 h('tbody', null, data.entries.map((e) => h('tr', null,
                   h('td', { style: 'white-space:nowrap' }, timeText(e.at), e.lastAt - e.at > 60000 ? h('div', { class: 'tiny muted' }, '~ ' + timeText(e.lastAt)) : null),
                   h('td', null, (KIND[e.kind + ':' + e.role] || e.kind) + (e.lecture ? ' · ' + e.lecture : '')),
+                  h('td', null, e.name || '–'),
                   h('td', null, h('span', { class: 'mono' }, e.ip), e.chain ? h('div', { class: 'tiny muted' }, '경로 ' + e.chain) : null),
                   h('td', null, e.count + '번'))))))
               : h('div', { class: 'empty' }, h('b', null, '기록이 없어요'), '게스트로 들어온 사람이 아직 없어요.'),
@@ -453,7 +453,7 @@
     if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
     const r = u.real;
     const kinds = [['answer', '첫 답변'], ['followup', '이전 답변 보충'], ['general', '자료에 없는 질문 답변'], ['detail', '풀어 쓴 설명'], ['note', '복습 안내문'], ['study', '복습 자료(용어·예시)']];
-    const stat = (label, value, sub) => h('div', { class: 'card', style: 'flex:1;min-width:170px' },
+    const stat = (label, value, sub) => h('div', { class: 'card', style: 'flex:1;min-width:170px;margin:0' }, // margin:0 — 카드가 이어질 때 붙는 위 여백(.card + .card) 때문에 첫 카드만 커 보이지 않게
       h('div', { class: 'small muted' }, label),
       h('div', { style: 'font-size:26px;font-weight:800;margin-top:2px' }, value),
       sub ? h('div', { class: 'tiny muted', style: 'margin-top:2px' }, sub) : null);
@@ -543,25 +543,7 @@
     }
   }
 
-  // ───────────────────────── 화면(UI) 스타일 ─────────────────────────
-
-  async function pickTheme(id) {
-    if (!A.ui || id === A.ui.theme || A.uiBusy) return;
-    A.uiBusy = true;
-    render();
-    try {
-      A.ui = await adminApi('/api/admin/theme', { method: 'PUT', body: { theme: id } });
-      // 이 화면도 바로 새 스타일로 바꾼다 (다른 사람의 화면은 새로 고치면 바뀐다)
-      const link = document.querySelector('link[data-theme]');
-      if (link) link.href = '/theme.css?' + Date.now();
-      toast('"' + A.ui.themes.find((t) => t.id === A.ui.theme).name + '" 화면으로 바꿨어요. 열려 있는 다른 화면은 새로 고치면 바뀌어요.');
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      A.uiBusy = false;
-      render();
-    }
-  }
+  // ───────────────────────── 첫 화면 소개 영상 ─────────────────────────
 
   // 첫 화면의 "Class Helper란?" 이 여는 소개 영상
   async function uploadVideo(file) {
@@ -618,28 +600,11 @@
   }
 
   function uiSection() {
-    const u = A.ui;
-    if (!u) return [h('p', { class: 'muted' }, '불러오는 중…')];
-    return [
-      h('h2', { style: 'margin-bottom:8px' }, '화면(UI) 스타일'),
-      h('div', { class: 'card' },
-        h('div', { class: 'model-choices', role: 'radiogroup', 'aria-label': '화면 스타일' }, u.themes.map((t) => {
-          const on = t.id === u.theme;
-          return h('button', { type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', class: 'model-choice' + (on ? ' on' : ''), disabled: A.uiBusy, onclick: () => pickTheme(t.id) },
-            h('span', { class: 'theme-preview', 'aria-hidden': 'true', style: 'background:' + t.colors[2] },
-              h('span', { class: 'bar', style: 'background:' + t.colors[0] }),
-              h('span', { class: 'body' }, h('i', { style: 'background:' + t.colors[1] }), h('i', { style: 'background:#fff' }), h('b', { style: 'background:' + t.colors[0] }))),
-            h('span', { class: 'n' }, t.name, on ? h('span', { class: 'pill live' }, '사용 중') : null),
-            h('span', { class: 'd' }, t.note));
-        })),
-        h('p', { class: 'tiny muted', style: 'margin-top:10px' }, '고른 스타일은 첫 화면, 학생 화면, 교수 화면, 관리자 화면에 모두 적용돼요. 기본 화면은 지워지지 않으니 언제든 다시 고를 수 있어요. 이미 열려 있는 화면은 새로 고치면 바뀌어요.')),
-      ...videoSection(),
-    ];
+    return videoSection();
   }
 
   async function loadUi() {
     try {
-      A.ui = await adminApi('/api/admin/theme');
       A.video = await adminApi('/api/admin/video');
       render();
     } catch (err) {
@@ -649,7 +614,7 @@
 
   // ───────────────────────── 화면 틀 ─────────────────────────
 
-  const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['ui', '화면(UI)'], ['logs', '동작 기록']];
+  const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['ui', '소개 영상'], ['logs', '동작 기록']];
 
   function questionsSection() {
     const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '강의 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },

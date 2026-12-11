@@ -75,8 +75,8 @@
     return [
       resume,
       h('p', { class: 'muted small home-note' }, student
-        ? '로그인한 뒤 QR 코드나 입장 코드로 수업에 들어가요. 질문은 임시 닉네임으로 올라가서 다른 학생과 교수님은 누가 썼는지 알 수 없어요.'
-        : '강의와 강의자료를 관리하고 수업 화면을 여는 곳이에요.'),
+        ? 'QR·입장 코드로 입장 · 질문은 닉네임으로 익명'
+        : '강의·자료 관리 · 수업 화면 열기'),
       form,
       guestEntry(r),
     ];
@@ -131,23 +131,41 @@
     if (!account(r).guestEnabled) return null;
     const student = r === 'student';
     const button = h('button', { class: 'btn block', type: 'button', style: 'min-height:44px' }, icon('users', 16), student ? '게스트로 학생 화면 둘러보기' : '게스트로 교수 화면 둘러보기');
-    button.addEventListener('click', async () => {
-      button.disabled = true;
+    // 버튼을 누르면 이름을 적는 칸이 나오고, 이름을 적어야 들어간다
+    const name = h('input', { class: 'input', type: 'text', maxlength: '20', autocomplete: 'off', placeholder: '이름 (한글·영문 2~20자)', 'aria-label': '게스트 이름' });
+    const enter = h('button', { class: 'btn primary', type: 'submit', style: 'min-height:44px;flex:none' }, '들어가기');
+    const nameForm = h('form', { class: 'home-guest-name', hidden: true, style: 'display:none;gap:8px;margin-top:8px' }, name, enter);
+    button.addEventListener('click', () => {
+      nameForm.hidden = false;
+      nameForm.style.display = 'flex';
+      button.setAttribute('aria-expanded', 'true');
+      name.focus();
+    });
+    nameForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const typed = name.value.replace(/\s+/g, ' ').trim();
+      if (!/^[가-힣a-zA-Z ]{2,20}$/.test(typed)) {
+        toast('이름을 한글이나 영문 2~20자로 적어 주세요.', 'error');
+        name.focus();
+        return;
+      }
+      enter.disabled = true;
       try {
-        await api('/api/' + r + '/guest', { method: 'POST', body: {} });
+        await api('/api/' + r + '/guest', { method: 'POST', body: { name: typed } });
         await afterLogin(r);
       } catch (err) {
         toast(err.message, 'error');
-        button.disabled = false;
+        enter.disabled = false;
       }
     });
     return h('div', { class: 'home-guest' },
       h('div', { class: 'home-or' }, h('span', null, '또는')),
       button,
+      nameForm,
       h('p', { class: 'muted tiny', style: 'margin-top:8px' }, student
         ? '계정 없이 들어가요. 질문은 다른 학생과 똑같이 임시 닉네임으로 올라가요.'
         : '계정 없이 들어가요. 게스트가 만든 강의만 다룰 수 있어요.'),
-      h('p', { class: 'muted tiny', style: 'margin-top:4px' }, '게스트로 들어오면 접속 주소(IP)와 시간이 기록돼요.'));
+      h('p', { class: 'muted tiny', style: 'margin-top:4px' }, '게스트로 들어오면 적은 이름과 접속 주소(IP)와 시간이 기록돼요.'));
   }
 
   const logoutLink = (r) => (account(r).loginEnabled ? h('button', {

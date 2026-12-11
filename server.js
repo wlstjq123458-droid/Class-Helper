@@ -189,7 +189,7 @@ const setupCheck = () => envcheck.check(process.env, {
 
 const professorName = (req) => {
   const account = professor.enabled() ? professor.accountOf(req) : null;
-  return account && account.source !== 'guest' ? account.name : null;
+  return account ? account.name : null; // 게스트는 들어올 때 적은 이름
 };
 
 route('GET', /^\/api\/info$/, ({ req }) => ({
@@ -202,7 +202,6 @@ route('GET', /^\/api\/info$/, ({ req }) => ({
   storage: store.storageInfo().kind,
   storageNote: store.storageInfo().note || null, // DB 를 쓰지 못한 이유 (오류 코드까지만)
   adminEnabled: admin.enabled(),
-  theme: currentTheme().id,
   // open: 교수 계정이 없을 때 이 요청이 로그인 없이 교수 화면을 쓸 수 있는지 (서버를 켠 PC 에서만 그렇다)
   // name: 로그인한 교수 계정의 이름. 그 교수의 화면에 "누구로 들어와 있는지" 보여 주는 데 쓴다 (학생의 학번·이름은 내려 주지 않는다)
   professor: { loginEnabled: professor.enabled(), loggedIn: professor.signedIn(req), open: !professor.enabled() && fromThisPc(req), guestEnabled: professor.guestEnabled(), guest: professor.isGuest(req), name: professorName(req) },
@@ -459,6 +458,8 @@ route('POST', api('/join'), async ({ req, params }) => {
   // 한 번 입장한 기기의 학번·이름은 바꿀 수 없다. 질문을 올린 뒤 이름을 바꿔 작성자 확인을 피하는 것을 막고,
   // 한 기기를 여러 사람이 쓸 때 앞 사람의 기록이 뒤 사람 이름으로 바뀌지 않게 한다. (학생 화면은 새 기기 식별값으로 다시 입장한다)
   const before = classroom.findStudent(lecture, deviceId);
+  // 게스트는 다시 들어오며 이름을 다르게 적어도, 이 기기가 처음 입장할 때의 이름이 그대로 남는다 (바뀌지 않는다)
+  if (before && !before.simulated && student.isGuest(req) && before.studentNo === who.studentNo) who = { studentNo: before.studentNo, name: before.name };
   if (before && !before.simulated && before.studentNo && (before.studentNo !== who.studentNo || before.name !== who.name)) {
     throw httpError(409, '이 기기는 이미 다른 학번·이름으로 입장했어요. 화면을 새로 고친 뒤 다시 입장해 주세요.');
   }
@@ -474,7 +475,7 @@ route('POST', api('/join'), async ({ req, params }) => {
   // 기록에는 학번·이름을 남기지 않고 내부 번호만 남긴다
   logger.log('student.join', { lecture: lecture.code, student: joined.id, again: Boolean(before), joined: Object.keys(lecture.students).length });
   // 게스트 학생은 신원이 없으므로, 어느 접속 주소에서 입장했는지를 관리자만 보는 기록에 남긴다 (작성자 확인 때 함께 보인다)
-  if (student.enabled() && student.isGuest(req)) store.addGuestAccess({ kind: 'join', role: 'student', lecture: lecture.code, studentId: joined.id, ...clientAddress(req) });
+  if (student.enabled() && student.isGuest(req)) store.addGuestAccess({ kind: 'join', role: 'student', lecture: lecture.code, studentId: joined.id, name: joined.name, ...clientAddress(req) });
   return classroom.studentState(lecture, joined);
 });
 
@@ -685,12 +686,13 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
   });
 
   // 게스트로 들어오기: 아이디·비밀번호 없이 둘러본다. 그 역할의 계정이 설정돼 있고 게스트 로그인이 켜져 있을 때만 된다.
-  route('POST', new RegExp(`^/api/${role}/guest$`), ({ req, res }) => {
-    const result = account.guestLogin();
+  route('POST', new RegExp(`^/api/${role}/guest$`), async ({ req, res }) => {
+    const body = await readJson(req);
+    const result = account.guestLogin(body.name); // 이름을 적어야 들어온다
     if (!result.ok) throw httpError(result.status, result.message);
     // 게스트 쿠키는 브라우저를 닫으면 지워지게 준다 (공용 PC 에 게스트 로그인이 남지 않게)
     res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https', true));
-    store.addGuestAccess({ kind: 'login', role, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
+    store.addGuestAccess({ kind: 'login', role, name: result.name, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
     logger.log(role + '.guest', {});
     return { ok: true, expiresAt: result.expiresAt };
   });
@@ -782,7 +784,7 @@ route('GET', /^\/api\/admin\/guest-access$/, ({ req }) => {
   logger.log('admin.guestlog', {});
   return {
     keepDays: store.GUEST_LOG_DAYS,
-    entries: store.listGuestAccess().map((e) => ({ at: e.at, lastAt: e.lastAt, count: e.count, kind: e.kind, role: e.role, lecture: e.lecture || null, ip: e.ip, chain: e.chain || null })),
+    entries: store.listGuestAccess().map((e) => ({ at: e.at, lastAt: e.lastAt, count: e.count, kind: e.kind, role: e.role, lecture: e.lecture || null, name: e.name || null, ip: e.ip, chain: e.chain || null })),
   };
 });
 
@@ -798,34 +800,6 @@ route('PUT', /^\/api\/admin\/guest$/, async ({ req }) => {
 // 토큰 사용량 (관리자만): 강의자료별 누적과, 동작 기록에 남은 AI 호출의 날짜별·종류별 합계
 // 가격은 lib/ai.js 의 모델 목록에 있는 공개 가격표이고 예상 비용을 어림하는 데만 쓴다
 const PRICE_PER_MTOK = Object.fromEntries(ai.MODEL_CHOICES.map((m) => [m.id, m.price]));
-
-// 화면(UI) 스타일. 기본 화면(app.css)은 그대로 두고, 고른 스타일의 파일을 /theme.css 로 덧붙여 내려 준다.
-// 스타일을 더 만들려면 public/css 에 파일을 추가하고 이 목록에 한 줄을 더한다.
-const THEMES = [
-  { id: 'default', name: '기본', note: '흰 윗줄에 학교 색 버튼을 쓰는 화면이에요.', file: null, colors: ['#a3162e', '#fbeef0', '#ffffff'] },
-  { id: 'dsu', name: 'DSU 레드', note: '교수·학생 화면의 윗줄까지 학교 색으로 채운 화면이에요.', file: 'theme-dsu.css', colors: ['#a3162e', '#fbeaed', '#f7f4f4'] },
-];
-const currentTheme = () => THEMES.find((t) => t.id === store.getSetting('theme')) || THEMES[0];
-const themeInfo = () => ({ theme: currentTheme().id, themes: THEMES.map(({ id, name, note, colors }) => ({ id, name, note, colors })) });
-
-route('GET', /^\/theme\.css$/, ({ res }) => {
-  const theme = currentTheme();
-  let css = '/* 기본 화면: 덧붙일 스타일 없음 */\n';
-  if (theme.file) {
-    try {
-      css = fs.readFileSync(path.join(PUBLIC_DIR, 'css', theme.file), 'utf8');
-    } catch {
-      css = '/* 화면 스타일 파일을 읽지 못해 기본 화면으로 보여 줍니다 */\n';
-    }
-  }
-  res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8', 'Content-Length': Buffer.byteLength(css), 'Cache-Control': 'no-store' });
-  res.end(css);
-});
-
-route('GET', /^\/api\/admin\/theme$/, ({ req }) => {
-  adminOr401(req);
-  return themeInfo();
-});
 
 // 첫 화면의 소개 영상 (관리자만 바꾼다). 올린 영상이 없으면 저장소에 든 기본 영상(public/demo)을 보여 준다.
 // 영상은 로그인 없이 누구나 보는 주소로 나간다.
@@ -854,17 +828,6 @@ route('DELETE', /^\/api\/admin\/video$/, ({ req }) => {
   store.deleteIntroVideo();
   logger.log('admin.video', { bytes: 0 });
   return videoInfo();
-});
-
-// 화면 스타일 바꾸기 (관리자만). 모든 사람의 화면에 적용되고, 열려 있는 화면은 새로 고치면 바뀐다.
-route('PUT', /^\/api\/admin\/theme$/, async ({ req }) => {
-  adminOr401(req);
-  const body = await readJson(req);
-  const theme = THEMES.find((t) => t.id === body.theme);
-  if (!theme) throw httpError(400, '고를 수 없는 화면 스타일이에요.');
-  store.setSetting('theme', theme.id);
-  logger.log('admin.theme', { theme: theme.id });
-  return themeInfo();
 });
 
 // 사용할 AI 모델 바꾸기 (관리자만). 다음 질문부터 적용되고, 이미 만든 답변은 그대로 둔다.

@@ -230,7 +230,26 @@
       const weekOf = (f) => (Number(f.week) > 0 ? Number(f.week) : null);
       const siblings = course.files.filter((f) => weekOf(f) === weekOf(lec));
       const at = siblings.findIndex((f) => f.code === lec.code);
-      const weekInput = h('input', { class: 'input', type: 'number', min: '1', max: '30', step: '1', inputmode: 'numeric', placeholder: '주차 미지정', value: weekOf(lec) || '', 'aria-label': '주차' });
+      // 주차는 강의 화면 맨 위의 주차 줄과 같은 동그라미를 눌러 고른다 (고른 주차를 다시 누르면 주차 미지정)
+      let picked = weekOf(lec);
+      const lastWeek = Math.max(WEEKS, ...course.files.map((f) => weekOf(f) || 0));
+      const pickedText = h('span', { class: 'tiny muted', 'aria-live': 'polite' });
+      const dots = [];
+      const paint = () => {
+        dots.forEach((d, i) => {
+          const on = picked === i + 1;
+          d.className = 'wk-dot ' + (on ? 'next' : 'empty');
+          d.setAttribute('aria-checked', on ? 'true' : 'false');
+        });
+        none.className = 'chip' + (picked === null ? ' on' : '');
+        none.setAttribute('aria-checked', picked === null ? 'true' : 'false');
+        pickedText.textContent = picked === null ? '주차 미지정' : picked + '주차';
+      };
+      for (let w = 1; w <= lastWeek; w++) {
+        dots.push(h('button', { class: 'wk-dot empty', type: 'button', role: 'radio', 'aria-label': w + '주차', onclick: () => { picked = picked === w ? null : w; paint(); } }, String(w).padStart(2, '0')));
+      }
+      const none = h('button', { class: 'chip', type: 'button', role: 'radio', onclick: () => { picked = null; paint(); } }, '주차 미지정');
+      paint();
       const error = h('p', { class: 'notice-bar error', role: 'alert', hidden: true });
       const save = h('button', { class: 'btn primary', type: 'submit' }, '저장');
       const send = async (body, doneText) => {
@@ -248,7 +267,9 @@
       const moveBtn = (dir, label, off) => h('button', { class: 'btn sm', type: 'button', disabled: off, onclick: () => send({ move: dir }, '"' + lec.title + '"의 순서를 옮겼어요.') }, label);
       const form = h('form', { class: 'course-form' },
         h('p', { class: 'small muted' }, '"' + lec.title + '"'),
-        h('label', { class: 'field' }, h('span', null, '주차 (1~30, 비우면 주차 미지정)'), weekInput),
+        h('div', { class: 'field' }, h('span', null, '주차 ', pickedText),
+          h('div', { class: 'wk-strip', role: 'radiogroup', 'aria-label': '주차 고르기' }, dots),
+          h('div', { style: 'margin-top:8px' }, none)),
         h('div', { class: 'field' }, h('span', null, '순서 (같은 주차 안에서)'),
           siblings.length > 1
             ? h('div', { class: 'row' }, moveBtn('up', '위로', at <= 0), moveBtn('down', '아래로', at >= siblings.length - 1), h('span', { class: 'tiny muted' }, siblings.length + '개 중 ' + (at + 1) + '번째'))
@@ -257,11 +278,10 @@
         h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', type: 'button', onclick: close }, '취소'), save));
       form.addEventListener('submit', (e) => {
         e.preventDefault();
-        const v = weekInput.value.trim();
-        send({ week: v === '' ? null : Number(v) }, v === '' ? '주차 미지정으로 바꿨어요.' : v + '주차로 옮겼어요.');
+        send({ week: picked }, picked === null ? '주차 미지정으로 바꿨어요.' : picked + '주차로 옮겼어요.');
       });
       box.append(form);
-      setTimeout(() => weekInput.focus(), 0);
+      setTimeout(() => (dots[(picked || 1) - 1] || save).focus(), 0);
     });
   }
 
@@ -319,22 +339,32 @@
         const state = weekState(groups.get(w), nextFile);
         return h('button', {
           class: 'wk-dot ' + state, type: 'button', role: 'listitem',
-          title: w + '주차 · ' + WEEK_STATE_TEXT[state] + (state === 'empty' ? ' (눌러서 자료 올리기)' : ''),
+          title: w + '주차 · ' + WEEK_STATE_TEXT[state] + '',
           'aria-label': w + '주차, ' + WEEK_STATE_TEXT[state],
           onclick: () => {
             if (state !== 'empty') {
               if (isFolded(course, w)) setFolded([foldKey(course, w)], false);
               return jumpToWeek(course, w);
             }
-            if (P.adding !== course.code) toggleAdd(course.code);
-            toast('파일 이름에 "' + w + '주차"를 넣어 올리면 ' + w + '주차로 들어가요. 이미 올린 자료는 "편집"에서 주차를 바꿀 수 있어요.');
-            return null;
+            // 자료가 없는 주차도 알림 없이 그 주차로 간다: 빈 주차 칸을 목록에 펼쳐 보여 준다
+            P.emptyWeek = { course: course.code, week: w };
+            renderMain();
+            return jumpToWeek(course, w);
           },
         }, String(w).padStart(2, '0'));
       }));
-    const order = [...groups.keys()].sort((a, b) => (a === null) - (b === null) || a - b);
+    // 눌러서 온 빈 주차는 자료가 없어도 목록에 칸을 둔다
+    const shown = P.emptyWeek && P.emptyWeek.course === course.code && !groups.has(P.emptyWeek.week) ? P.emptyWeek.week : null;
+    const order = [...groups.keys(), ...(shown ? [shown] : [])].sort((a, b) => (a === null) - (b === null) || a - b);
     const sections = order.map((w) => {
-      const files = groups.get(w);
+      const files = groups.get(w) || [];
+      if (!files.length) {
+        return h('section', { class: 'wk-sec', id: weekId(course, w) },
+          h('div', { class: 'wk-head' }, h('b', null, w + '주차'), h('span', { class: 'st' }, WEEK_STATE_TEXT.empty)),
+          h('div', { class: 'wk-empty' },
+            h('span', null, '이 주차에는 아직 자료가 없어요. 이미 올린 자료는 "편집"에서 이 주차로 옮길 수 있어요.'),
+            h('button', { class: 'btn sm', type: 'button', onclick: () => { if (P.adding !== course.code) toggleAdd(course.code); } }, icon('upload', 15), '자료 추가')));
+      }
       const state = w === null ? null : weekState(files, nextFile);
       const folded = isFolded(course, w);
       return h('section', { class: 'wk-sec' + (folded ? ' folded' : ''), id: weekId(course, w) },
@@ -357,7 +387,7 @@
       h('div', { class: 'wk-tools' },
       h('p', { class: 'wk-legend' },
         h('i', { class: 'lg lg-taught' }), '수업함', h('i', { class: 'lg lg-next' }), '다음 수업', h('i', { class: 'lg lg-live' }), '수업 중',
-        h('i', { class: 'lg lg-empty' }), '자료 없음 (누르면 올리기)'),
+        h('i', { class: 'lg lg-empty' }), '자료 없음'),
       keys.length > 1 ? h('button', { class: 'wk-fold-all', type: 'button', onclick: () => setFolded(keys, !allFolded) }, allFolded ? '모두 펼치기' : '모두 접기') : null),
       h('div', { class: 'wk-list' }, sections));
   }
@@ -1037,7 +1067,7 @@
     }
     const guest = Boolean(info.professor && info.professor.guest);
     if (guest) {
-      document.getElementById('engine').append(h('span', { class: 'pill' }, '게스트'));
+      document.getElementById('engine').append(h('span', { class: 'pill' }, '게스트' + (info.professor.name ? ' · ' + info.professor.name : '')));
       listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 게스트가 만든 강의만 보여요. "+ 과목 추가"에서 샘플 데이터를 넣거나 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
     } else if (info.professor && info.professor.name) {
       // 계정으로 들어왔으면 누구로 들어와 있는지 보여 준다. 강의 목록은 이 계정이 만든 강의다.
