@@ -11,7 +11,10 @@
     token: sessionStorage.getItem(TOKEN_KEY) || '',
     lectures: [],
     professors: [], // 교수별로 묶은 강의자료 [{ owner, name, lectures }]
-    owner: '', // 고른 교수
+    owner: '', // 고른 교수 ('' 이면 전체 교수)
+    profQuery: '',
+    lecQuery: '',
+    onlyAsked: true, // 질문 있는 자료만 보기
     code: '',
     data: null, // 선택한 강의의 질문 목록
     audit: [],
@@ -673,40 +676,79 @@
   const TABS = [['questions', '질문·작성자 확인'], ['accounts', '계정'], ['usage', '토큰 사용량'], ['ui', '소개 영상'], ['logs', '동작 기록']];
 
   function questionsSection() {
-    // 교수를 먼저 고르고, 그 교수의 자료를 고른다
-    const prof = A.professors.find((p) => p.owner === A.owner) || A.professors[0] || { lectures: [] };
+    // 왼쪽에서 교수를 고르고(검색 가능), 오른쪽에서 자료를 검색해 고른다. 교수를 고르지 않으면 모든 교수의 자료에서 찾는다.
+    const tight = (t) => String(t || '').replace(/\s+/g, '').toLowerCase();
     const count = (list) => list.reduce((n, l) => n + l.questions, 0);
-    const profSelect = h('select', { class: 'input', style: 'max-width:260px', 'aria-label': '교수 선택', onchange: (e) => {
-      A.owner = e.target.value;
-      const next = A.professors.find((p) => p.owner === A.owner);
-      A.code = next && next.lectures.length ? next.lectures[0].code : '';
-      A.data = null; render(); loadQuestions();
-    } },
-      A.professors.length
-        ? A.professors.map((p) => {
-          const o = h('option', { value: p.owner }, p.name + ' · 자료 ' + p.lectures.length + '개 (질문 ' + count(p.lectures) + '건)');
-          if (p.owner === prof.owner) o.selected = true;
-          return o;
-        })
-        : h('option', { value: '' }, '강의자료가 없어요'));
-    const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '자료 선택', onchange: (e) => { A.code = e.target.value; A.data = null; render(); loadQuestions(); } },
-      prof.lectures.map((l) => {
-        const o = h('option', { value: l.code }, courseLine(l) + ' · ' + lectureLine(l) + ' (질문 ' + l.questions + '건)');
-        if (l.code === A.code) o.selected = true;
-        return o;
-      }));
+    const pick = (code) => { if (code === A.code) return; A.code = code; A.data = null; render(); loadQuestions(); };
+    const visibleLectures = () => {
+      const q = tight(A.lecQuery);
+      return A.professors
+        .filter((p) => !A.owner || p.owner === A.owner)
+        .flatMap((p) => p.lectures.map((l) => ({ l, prof: p })))
+        .filter((x) => (!A.onlyAsked || x.l.questions > 0) && (!q || tight(courseLine(x.l) + lectureLine(x.l) + x.prof.name).includes(q)))
+        .sort((a, b) => b.l.questions - a.l.questions);
+    };
+    const profList = h('div', { class: 'pick-list', role: 'listbox', 'aria-label': '교수 목록' });
+    const lecList = h('div', { class: 'pick-list', role: 'listbox', 'aria-label': '자료 목록' });
+    const profRow = (owner, name, lectures) => h('button', {
+      class: 'pick-row' + (A.owner === owner ? ' on' : ''), type: 'button', role: 'option', 'aria-selected': A.owner === owner ? 'true' : 'false',
+      onclick: () => {
+        A.owner = owner;
+        const list = visibleLectures();
+        if (!list.some((x) => x.l.code === A.code) && list.length) { A.code = list[0].l.code; A.data = null; render(); loadQuestions(); } else render();
+      },
+    }, h('span', { class: 'n' }, name), h('span', { class: 'c' }, '자료 ' + lectures.length + ' · 질문 ' + count(lectures)));
+    const fillProfs = () => {
+      const q = tight(A.profQuery);
+      const list = A.professors.filter((p) => !q || tight(p.name).includes(q));
+      clear(profList,
+        q ? null : profRow('', '전체 교수', A.lectures),
+        list.map((p) => profRow(p.owner, p.name, p.lectures)),
+        q && !list.length ? h('p', { class: 'tiny muted', style: 'padding:8px' }, '찾는 교수가 없어요.') : null);
+    };
+    const fillLectures = () => {
+      const list = visibleLectures();
+      clear(lecList,
+        list.map((x) => h('button', {
+          class: 'pick-row' + (x.l.code === A.code ? ' on' : '') + (x.l.questions ? '' : ' none'), type: 'button', role: 'option', 'aria-selected': x.l.code === A.code ? 'true' : 'false',
+          onclick: () => pick(x.l.code),
+        }, h('span', { class: 'n' }, A.owner ? null : h('span', { class: 'who' }, x.prof.name + ' · '), courseLine(x.l) + ' · ' + lectureLine(x.l)), h('span', { class: 'c' }, x.l.questions ? '질문 ' + x.l.questions + '건' : '질문 없음'))),
+        list.length ? null : h('p', { class: 'tiny muted', style: 'padding:8px' }, A.onlyAsked && !A.lecQuery ? '질문이 있는 자료가 없어요. "질문 있는 자료만"을 끄면 모든 자료가 보여요.' : '찾는 자료가 없어요.'));
+    };
+    const search = (label, placeholder, key, refill) => {
+      const input = h('input', { class: 'input', type: 'search', placeholder, 'aria-label': label, autocomplete: 'off' });
+      input.value = A[key] || '';
+      input.addEventListener('input', () => { A[key] = input.value; refill(); });
+      return input;
+    };
+    const asked = h('input', { type: 'checkbox' });
+    asked.checked = A.onlyAsked;
+    asked.addEventListener('change', () => { A.onlyAsked = asked.checked; fillLectures(); });
+    fillProfs();
+    fillLectures();
+    const picker = h('div', { class: 'pick-grid' },
+      h('div', { class: 'pick-col' },
+        h('div', { class: 'pick-head' }, '교수'),
+        search('교수 검색', '교수 이름·아이디로 찾기', 'profQuery', fillProfs),
+        profList),
+      h('div', { class: 'pick-col' },
+        h('div', { class: 'pick-head' }, '자료', h('label', { class: 'pick-check' }, asked, '질문 있는 자료만')),
+        search('자료 검색', '과목·자료 이름으로 찾기', 'lecQuery', fillLectures),
+        lecList));
+    const current = A.lectures.find((l) => l.code === A.code);
     const d = A.data;
     return [
       h('p', { class: 'notice-bar warn', style: 'margin-bottom:14px' }, '작성자 확인은 욕설·비방 같은 부적절한 질문을 처리할 때만 사용해요. 목록에는 닉네임만 보이고, 학번과 이름은 질문 하나씩 사유를 적어야 볼 수 있어요. 모든 확인은 아래 열람 기록에 남아요.'),
+      picker,
       h('div', { class: 'row wrap', style: 'margin-bottom:12px' },
-        profSelect,
-        select,
+        current ? h('b', null, courseLine(current) + ' · ' + lectureLine(current)) : h('span', { class: 'muted small' }, '자료를 골라 주세요.'),
         d ? statusPill(d.session.status) : null,
         d ? h('span', { class: 'small muted' }, '참여 ' + d.joined + '명') : null,
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', onclick: () => { loadQuestions(); loadAudit(); } }, icon('refresh', 15), '새로 고침')),
       h('h2', { style: 'margin-bottom:8px' }, '질문 목록'),
-      !d ? h('p', { class: 'muted' }, '불러오는 중…')
+      !A.code ? h('div', { class: 'card empty' }, h('b', null, '고른 자료가 없어요'), '위 목록에서 자료를 고르면 질문이 여기에 나타나요.')
+        : !d ? h('p', { class: 'muted' }, '불러오는 중…')
         : d.clusters.length ? d.clusters.map(clusterCard)
         : h('div', { class: 'card empty' }, h('b', null, '아직 질문이 없어요'), '학생이 질문하면 여기에 최근 순으로 나타나요.'),
       h('h2', { style: 'margin:22px 0 8px' }, '열람 기록'),
@@ -784,9 +826,13 @@
       A.audit = (await adminApi('/api/admin/audit')).audit; // 토큰이 유효한지도 함께 확인된다
       A.professors = (await adminApi('/api/admin/lectures')).professors;
       A.lectures = A.professors.flatMap((p) => p.lectures);
-      const holder = A.professors.find((p) => p.lectures.some((l) => l.code === A.code)) || A.professors.find((p) => p.owner === A.owner) || A.professors[0];
-      A.owner = holder ? holder.owner : '';
-      if (!holder || !holder.lectures.some((l) => l.code === A.code)) A.code = holder && holder.lectures.length ? holder.lectures[0].code : '';
+      if (A.owner && !A.professors.some((p) => p.owner === A.owner)) A.owner = '';
+      if (!A.lectures.some((l) => l.code === A.code)) {
+        // 처음에는 질문이 가장 많은 자료를 연다
+        const first = A.lectures.slice().sort((a, b) => b.questions - a.questions)[0];
+        A.code = first ? first.code : '';
+        if (first && !first.questions) A.onlyAsked = false; // 질문이 하나도 없으면 모든 자료를 보여 준다
+      }
       render();
       if (A.tab === 'accounts') loadAccounts();
       else if (A.tab === 'usage') loadUsage();

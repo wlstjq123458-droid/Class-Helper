@@ -987,3 +987,18 @@ button.wk-head:hover b { color: var(--text); }
 .row-menu-item:hover, .row-menu-item:focus-visible { background: var(--surface-2); }
 .row-menu-item.danger { color: var(--danger); }
 .wk-empty { padding: 14px 16px; }
+
+/* 관리자 질문 화면: 교수 목록 + 자료 검색 */
+.pick-grid { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
+.pick-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: var(--text-2); }
+.pick-check { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; font-size: 12.5px; cursor: pointer; }
+.pick-list { display: flex; flex-direction: column; gap: 2px; max-height: 232px; overflow-y: auto; }
+.pick-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: none; font: inherit; font-size: 13.5px; text-align: left; color: var(--text); cursor: pointer; }
+.pick-row:hover, .pick-row:focus-visible { background: var(--surface-2); }
+.pick-row.on { background: var(--primary-weak); color: var(--primary-dark); font-weight: 700; }
+.pick-row .n { min-width: 0; overflow-wrap: anywhere; }
+.pick-row .who { color: var(--text-3); font-weight: 500; }
+.pick-row .c { flex: none; font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.pick-row.none .n, .pick-row.none .c { color: var(--text-3); }
+@media (max-width: 720px) { .pick-grid { grid-template-columns: minmax(0, 1fr); } }
