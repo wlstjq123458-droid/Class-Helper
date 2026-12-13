@@ -17,7 +17,7 @@
     slides: [],
     tab: 'present',
     openQ: null, // 펼친 질문
-    filter: 'noanswer', // 실시간 질문에 보일 범위: noanswer(AI가 답변 못한 질문) | confused(이해가 잘 안돼요) | many(여러 명이 몰라요)
+    filter: 'all', // 실시간 질문에 보일 범위: all(전체, 처음 값) | noanswer(AI가 답변 못한 질문) | confused(이해가 잘 안돼요) | many(여러 명이 몰라요)
     overlay: false, // QR·질문 수를 슬라이드 위에 겹쳐 보일지
     editing: null, // 답변을 고치고 있는 질문
     editText: '',
@@ -333,11 +333,15 @@
     return box;
   }
 
-  // 실시간 질문에는 교수가 챙겨야 할 질문만 보인다. 아래 세 가지 가운데 어디에도 걸리지 않는 질문
-  // (AI 가 답했고, 다시 묻지도 않았고, 여러 명이 묻지도 않은 질문)은 여기에 나오지 않고 리포트에서 본다.
-  // 다 보이면 수업 중인 교수가 정작 봐야 할 질문을 놓치기 때문이다.
+  // 실시간 질문은 처음에 "전체"를 보여 주고, 교수가 챙겨야 할 질문만 골라 보는 세 가지 범위를 옆에 둔다.
   const MANY = 3; // "여러 명": 같은 질문으로 묶인 학생 수 (학생 화면의 "모두의 질문"과 같은 기준)
   const FILTERS = {
+    all: {
+      label: '전체',
+      test: () => true,
+      sort: (a, b) => b.createdAt - a.createdAt, // 새로 올라온 질문이 위로
+      empty: ['아직 질문이 없어요', '학생이 질문하면 여기에 바로 나타나요.'],
+    },
     noanswer: {
       label: '강의자료에 없는 질문',
       // 자료에서 근거를 찾지 못한 질문(AI 가 일반 지식으로 답한 것도, 답하지 못한 것도). 그 밖에 "교수 확인 필요"로 남은 질문(Claude 가 자료에 없다고 본 질문 등)도 여기에 넣는다.
@@ -512,7 +516,7 @@
     const e = d.engine;
     const startBtn = status === 'live'
       ? h('button', { class: 'btn danger', disabled: P.busy.has('session:end'), onclick: confirmEnd }, icon('stop', 16), '수업 종료')
-      : h('button', { class: 'btn primary', disabled: P.busy.has('session:start'), onclick: () => session('start', null, '수업을 시작했어요.') }, icon('play', 16), status === 'ended' ? '수업 다시 시작' : '수업 시작');
+      : h('button', { class: 'btn primary', disabled: P.busy.has('session:start'), onclick: () => { P.filter = 'all'; session('start', null, '수업을 시작했어요.'); } }, icon('play', 16), status === 'ended' ? '수업 다시 시작' : '수업 시작');
     clear(els.top,
       h('a', { class: 'btn ghost sm', href: '/p', 'aria-label': '강의자료 목록으로' }, '←'),
       h('div', { class: 'names' },

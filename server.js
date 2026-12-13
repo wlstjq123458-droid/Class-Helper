@@ -730,6 +730,7 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
     res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https', true));
     store.addGuestAccess({ kind: 'login', role, name: result.name, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
     logger.log(role + '.guest', {});
+    if (role === 'professor') seedGuestCourse(); // 관리자가 정해 둔 기본 자료가 있으면 게스트 강의로 넣어 둔다
     return { ok: true, expiresAt: result.expiresAt };
   });
 
@@ -884,6 +885,65 @@ route('DELETE', new RegExp(`^/api/admin/guest-lectures/${CODE}$`), ({ req, param
   return { courses: guestCourses() };
 });
 
+// 게스트 교수 기본 자료 (관리자만 정한다). 관리자가 고른 강의의 슬라이드·주차·PDF 를 게스트 강의로 복사해 둔다.
+// 질문·학생·입장 코드·통계는 복사하지 않고, 원래 강의의 교수 이름도 넣지 않는다. 원래 강의는 건드리지 않는다.
+function guestSeedSource() {
+  const code = store.getSetting('guestSeed');
+  const course = code ? store.getCourse(code) : null;
+  return course && course.owner !== 'guest' ? course : null;
+}
+function seedGuestCourse() {
+  try {
+    const from = guestSeedSource();
+    if (!from || !professor.guestEnabled()) return;
+    const sources = store.lecturesOf(from.code);
+    if (!sources.length) return;
+    let target = store.listCourses().find((c) => c.owner === 'guest' && c.courseName === from.courseName && (c.section || '') === (from.section || ''));
+    if (!target) {
+      target = store.createCourse({ courseName: from.courseName, section: from.section || '' });
+      setOwner(target, 'guest');
+    }
+    const result = classroom.copyLectures(target, sources); // 주차와 제목이 같은 자료가 이미 있으면 건너뛴다
+    result.made.forEach((lecture) => {
+      lecture.professor = '';
+      setOwner(lecture, 'guest');
+    });
+    if (result.made.length) logger.log('guest.seed', { course: target.code, copied: result.made.length });
+  } catch (err) {
+    logger.log('guest.seed.fail', {}); // 기본 자료를 넣지 못해도 게스트 로그인은 된다
+  }
+}
+const guestSeedStatus = () => {
+  const accounts = professor.list();
+  const who = (owner) => {
+    const a = !owner || owner === 'env' ? accounts.find((x) => x.source === 'env') : accounts.find((x) => x.source !== 'env' && 'acct:' + x.id === owner);
+    return a ? (a.name || '교수') + ' (' + a.id + ')' : !owner || owner === 'env' ? '기본 교수 계정' : '삭제된 계정';
+  };
+  const source = guestSeedSource();
+  return {
+    code: source ? source.code : null,
+    // 고를 수 있는 강의: 계정으로 만든 강의 가운데 자료가 있는 것 (이름과 자료 수만 넣는다)
+    options: store.listCourses().filter((c) => c.owner !== 'guest' && store.lecturesOf(c.code).length)
+      .map((c) => ({ code: c.code, courseName: c.courseName, section: c.section || '', professor: who(c.owner), files: store.lecturesOf(c.code).length })),
+  };
+};
+route('GET', /^\/api\/admin\/guest-seed$/, ({ req }) => {
+  adminOr401(req);
+  return guestSeedStatus();
+});
+route('PUT', /^\/api\/admin\/guest-seed$/, async ({ req }) => {
+  adminOr401(req);
+  const body = await readJson(req);
+  const code = body.code ? String(body.code) : null;
+  if (code) {
+    const course = store.getCourse(code);
+    if (!course || course.owner === 'guest' || !store.lecturesOf(course.code).length) throw httpError(400, '기본 자료로 쓸 강의를 다시 골라 주세요.');
+  }
+  store.setSetting('guestSeed', code);
+  logger.log('admin.guest.seed', { course: code });
+  return guestSeedStatus();
+});
+
 route('PUT', /^\/api\/admin\/guest$/, async ({ req }) => {
   adminOr401(req);
   const body = await readJson(req);
@@ -999,6 +1059,7 @@ const PAGES = [
   [/^\/$/, 'index.html'],
   [/^\/p\/?$/, 'professor.html'],
   [/^\/admin\/?$/, 'admin.html'],
+  [/^\/try\/?$/, 'try.html'], // 체험모드(Easy): 게스트로 들어가 두 화면을 나란히 본다
   [new RegExp(`^/p/${CODE}/?$`), 'console.html'],
   [new RegExp(`^/p/${CODE}/edit/?$`), 'edit.html'],
   [new RegExp(`^/j/${CODE}/?$`), 'student.html'],

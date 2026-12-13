@@ -135,7 +135,10 @@
     const name = h('input', { class: 'input', type: 'text', maxlength: '20', autocomplete: 'off', placeholder: '이름 (한글·영문·숫자 2~20자)', 'aria-label': '게스트 이름' });
     const enter = h('button', { class: 'btn primary', type: 'submit', style: 'min-height:44px;flex:none' }, '들어가기');
     const nameForm = h('form', { class: 'home-guest-name', hidden: true, style: 'display:none;gap:8px;margin-top:8px' }, name, enter);
+    // 접속 기록 안내는 이름을 적는 칸과 함께 나온다 (들어가기 전에 반드시 보인다)
+    const notice = h('p', { class: 'muted tiny', hidden: true, style: 'margin-top:8px' }, '미성숙한 행동을 막기 위해 적은 이름과 접속 주소(IP)와 시간이 기록돼요.');
     button.addEventListener('click', () => {
+      notice.hidden = false;
       nameForm.hidden = false;
       nameForm.style.display = 'flex';
       button.setAttribute('aria-expanded', 'true');
@@ -162,10 +165,7 @@
       h('div', { class: 'home-or' }, h('span', null, '또는')),
       button,
       nameForm,
-      h('p', { class: 'muted tiny', style: 'margin-top:8px' }, student
-        ? '계정 없이 들어가요. 질문은 다른 학생과 똑같이 임시 닉네임으로 올라가요.'
-        : '계정 없이 들어가요. 게스트가 만든 강의만 다룰 수 있어요.'),
-      h('p', { class: 'muted tiny', style: 'margin-top:4px' }, '게스트로 들어오면 적은 이름과 접속 주소(IP)와 시간이 기록돼요.'));
+      notice);
   }
 
   const logoutLink = (r) => (account(r).loginEnabled ? h('button', {
@@ -271,6 +271,54 @@
       CH.videoModal('Class Helper란?', about.getAttribute('href'));
     });
   }
+
+  // "체험모드": 쓰는 순서를 몇 장으로 보여 주고, 마지막 장에서 체험 방법을 고른다
+  // 사진은 가상 샘플 강의로 찍은 실제 화면이다 (public/img/guide)
+  const GUIDE = [
+    { title: 'Class Helper는 두 화면으로 써요', shots: [['prof-cluster', 'pc', '교수 화면 (PC)'], ['stu-answer', 'phone', '학생 화면 (휴대폰)']], lines: ['교수는 PC로 수업을 열고, 학생은 휴대폰으로 질문해요. 체험하려면 두 화면이 함께 필요해요.'] },
+    { title: '1. 교수: 수업을 시작하면 QR이 나와요', shots: [['prof-qr', 'pc', '교수 화면: 수업 시작 뒤의 QR 코드']], lines: ['강의자료를 올리고 "수업 시작"을 누르면 그 수업의 QR과 입장 코드가 새로 만들어져요. ("과목 추가 → 샘플 데이터 추가"로 가상 자료를 바로 쓸 수 있어요.)'] },
+    { title: '2. 학생: 닉네임으로 질문하면 AI가 답해요', shots: [['stu-answer', 'phone', '학생 화면: 질문과 AI 답변'], ['stu-many', 'phone', '학생 화면: 다른 학생들의 질문']], lines: ['AI가 강의자료의 슬라이드를 근거로 답해요. 같은 질문이 이미 있으면 "나도 궁금해요"만 누르면 됩니다.'] },
+    { title: '3. 교수: 비슷한 질문은 하나로 묶여요', shots: [['prof-cluster', 'pc', '교수 화면: 묶인 질문 목록']], lines: ['오른쪽에 질문이 묶여 올라오고 몇 명이 궁금해하는지 보여요. "문제 내기"로 객관식 문제도 낼 수 있어요.'] },
+    { title: '4. 수업이 끝나면 리포트와 복습노트', shots: [['prof-report', 'pc', '교수 화면: 수업 리포트'], ['stu-note', 'phone', '학생 화면: 복습노트']], lines: ['교수는 많이 나온 질문과 리포트를, 학생은 오늘 질문과 답을 모은 복습노트를 받아요.'] },
+  ];
+  function openGuide() {
+    let page = 0;
+    CH.modal('체험모드', (box, close) => {
+      box.classList.add('guide-modal');
+      const body = h('div', { class: 'guide-body' });
+      box.append(body);
+      const draw = () => {
+        const dots = h('div', { class: 'guide-dots', 'aria-hidden': 'true' }, Array.from({ length: GUIDE.length + 1 }, (_, i) => h('i', { class: i === page ? 'on' : '' })));
+        const prev = h('button', { class: 'btn', type: 'button', disabled: page === 0, onclick: () => { page -= 1; draw(); } }, '이전');
+        if (page < GUIDE.length) {
+          const g = GUIDE[page];
+          clear(body,
+            h('h3', null, g.title),
+            h('div', { class: 'guide-shots' }, g.shots.map(([file, kind, alt]) => h('figure', { class: kind },
+              h('img', { src: '/img/guide/' + file + '.png', alt, loading: 'lazy' }),
+              h('figcaption', null, alt.replace(/:.*$/, ''))))),
+            h('div', { class: 'guide-text' }, g.lines.map((t) => h('p', null, t))),
+            h('div', { class: 'guide-foot' }, dots, h('span', { class: 'spacer' }), prev,
+              h('button', { class: 'btn primary', type: 'button', onclick: () => { page += 1; draw(); } }, '다음')));
+          return;
+        }
+        // 마지막 장: 체험 방법 고르기
+        clear(body,
+          h('h3', null, '어떻게 체험할까요?'),
+          h('div', { class: 'guide-choices' },
+            h('a', { class: 'guide-choice primary', href: '/try' },
+              h('b', null, '체험모드 (Easy)'),
+              h('span', null, '교수 화면과 학생 휴대폰 화면을 한 창에 나란히 띄우고, 안내를 따라 눌러 봅니다. 샘플 수업이 미리 열려 있어요.')),
+            h('button', { class: 'guide-choice', type: 'button', onclick: close },
+              h('b', null, '직접 체험하기'),
+              h('span', null, '이 창을 닫고 게스트 로그인으로 자유롭게 둘러봅니다. (PC는 교수용, 휴대폰은 학생용으로 들어가면 좋아요.)'))),
+          h('div', { class: 'guide-foot' }, dots, h('span', { class: 'spacer' }), prev));
+      };
+      draw();
+    });
+  }
+  const guideOpen = document.getElementById('guide-open');
+  if (guideOpen) guideOpen.addEventListener('click', openGuide);
 
   render();
   load();

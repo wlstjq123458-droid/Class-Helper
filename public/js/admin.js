@@ -176,7 +176,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.copy': '분반 자료 복사', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.guest.delete': '게스트 자료 삭제', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
+    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.guest.delete': '게스트 자료 삭제', 'admin.guest.seed': '게스트 기본 자료 설정', 'guest.seed': '게스트 기본 자료 복사', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -440,6 +440,32 @@
   }
 
   /** 게스트 로그인: 아이디·비밀번호 없이 둘러보게 할지 */
+  /** 게스트 교수 기본 자료: 고른 강의의 자료가 게스트 교수가 들어올 때 게스트 강의로 복사된다 */
+  function guestSeedRow() {
+    const s = A.guestSeed;
+    if (!s) return null;
+    const select = h('select', { class: 'input', style: 'max-width:420px', 'aria-label': '게스트 교수 기본 자료', onchange: async (e) => {
+      const code = e.target.value || null;
+      if (code && !(await CH.confirmBox('이 강의를 게스트 기본 자료로 쓸까요?', '게스트 교수로 들어오는 누구나 이 강의의 슬라이드와 PDF를 보게 돼요. 공개해도 되는 자료인지 확인해 주세요. 질문·학생·입장 코드는 복사되지 않아요.', '기본 자료로 쓰기'))) {
+        render();
+        return;
+      }
+      try {
+        A.guestSeed = await adminApi('/api/admin/guest-seed', { method: 'PUT', body: { code } });
+        toast(code ? '게스트 교수가 들어올 때 이 강의의 자료가 들어가요.' : '기본 자료를 껐어요. 이미 복사된 자료는 "게스트가 올린 자료"에서 지울 수 있어요.');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+      render();
+    } },
+      h('option', { value: '' }, '없음'),
+      s.options.map((o) => h('option', { value: o.code }, o.professor + ' · ' + o.courseName + (o.section ? ' ' + o.section : '') + ' (자료 ' + o.files + '개)')));
+    select.value = s.code || '';
+    return h('div', { style: 'margin-top:14px;padding-top:12px;border-top:1px solid var(--line)' },
+      h('label', { class: 'field' }, h('span', null, '게스트 교수 기본 자료'), select),
+      h('p', { class: 'muted tiny', style: 'margin-top:6px' }, '고른 강의의 슬라이드·주차·PDF가 게스트 교수가 들어올 때 게스트 강의로 복사돼요. 원래 강의는 그대로이고, 질문·학생·입장 코드와 교수 이름은 복사하지 않아요.'));
+  }
+
   function guestCard() {
     const g = A.guest;
     if (!g) return h('div', { class: 'card' }, h('p', { class: 'muted small' }, '불러오는 중…'));
@@ -455,6 +481,7 @@
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestCourses }, icon('file', 15), '게스트가 올린 자료'),
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestAccess }, icon('users', 15), '게스트 접속 기록 보기')),
       h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
+      guestSeedRow(),
       g.locked ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어요. 여기서는 켤 수 없어요.') : null,
       g.on && !g.locked && !(g.professor && g.student) ? h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '계정이 하나도 없는 역할은 게스트로도 들어올 수 없어요.') : null);
   }
@@ -492,7 +519,8 @@
 
   async function loadAccounts() {
     try {
-      const [data, guest] = await Promise.all([adminApi('/api/admin/accounts'), adminApi('/api/admin/guest')]);
+      const [data, guest, seed] = await Promise.all([adminApi('/api/admin/accounts'), adminApi('/api/admin/guest'), adminApi('/api/admin/guest-seed').catch(() => null)]);
+      A.guestSeed = seed;
       A.accounts = data.accounts;
       A.minPassword = data.minPassword || A.minPassword;
       A.guest = guest;

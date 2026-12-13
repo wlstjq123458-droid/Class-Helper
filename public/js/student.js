@@ -69,10 +69,8 @@
     slides: [],
     joined: false,
     tab: 'ask',
-    scope: 'slide', // 모두의 질문 탭: 현재 슬라이드 / 전체
     open: new Set(), // 답변을 펼친 질문
     openSources: new Set(), // 펼친 근거 슬라이드
-    peek: false, // 현재 슬라이드 내용 보기
     busy: new Set(), // 처리 중인 버튼
     sending: false,
     pendingText: null, // 보내는 중인 질문 (답을 기다리는 동안 먼저 보여 준다)
@@ -221,8 +219,6 @@
       S.state = null;
       S.sig = '';
       S.tab = 'ask';
-      S.scope = 'slide';
-      S.peek = false;
       S.open.clear();
       S.openSources.clear();
       S.busy.clear();
@@ -576,35 +572,14 @@
         h('span', { class: 'pill' + (status === 'ended' ? ' ended' : '') }, status === 'ended' ? '복습 모드' : '수업 전'),
         h('span', { class: 'muted' }, status === 'ended' ? '수업이 끝났어요. 복습노트 탭에서 오늘 질문과 답변을 볼 수 있어요.' : '교수님이 수업을 시작하면 질문할 수 있어요. 잠시만 기다려 주세요.'));
     }
-    const slide = slideByNo(st.session.currentSlide);
-    const strip = h('button', { class: 'slide-strip', 'aria-expanded': S.peek ? 'true' : 'false', onclick: () => { S.peek = !S.peek; render(); } },
-      h('span', { class: 'muted' }, '지금'),
-      h('b', null, 'p.' + st.session.currentSlide),
-      h('span', { style: 'flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, slide ? slide.title : ''),
-      icon(S.peek ? 'x' : 'down', 15));
-    if (!S.peek || !slide) return strip;
-    const lines = slide.bullets && slide.bullets.length ? slide.bullets : (slide.text || '').split('\n').filter(Boolean).slice(0, 8);
-    return [strip, h('div', { class: 'slide-peek' }, h('b', null, slide.title), h('ul', null, lines.map((l) => h('li', null, l))))];
+    return null; // 수업 중에는 지금 슬라이드 줄을 보여 주지 않는다
   }
 
   function renderAsk() {
     const st = S.state;
     const out = [slideStrip()];
 
-    // 아직 내가 참여하지 않은 질문 중 많이 나온 것
-    const others = st.clusters.filter((c) => !c.joined);
-    const onSlide = isLive() ? others.filter((c) => c.slideNo === st.session.currentSlide) : [];
-    const pool = onSlide.length ? onSlide : others;
-    const top = pool.slice().sort((a, b) => b.count - a.count || b.createdAt - a.createdAt).slice(0, 3);
-    if (top.length) {
-      // #7 "많이 한" 은 2명 이상이 같이 궁금해한 질문이 있을 때만 쓴다
-      const many = top[0].count > 1;
-      out.push(h('div', { class: 'section-label' }, onSlide.length
-        ? (many ? '이 슬라이드에서 많이 한 질문' : '이 슬라이드의 다른 학생 질문')
-        : (many ? '지금 많이 한 질문' : '다른 학생의 질문')));
-      out.push(top.map((c) => questionCard(c, 'faq')));
-    }
-
+    // 다른 학생의 질문은 "모두의 질문" 탭에서만 보여 준다
     out.push(h('div', { class: 'section-label' }, '내 질문'));
     if (!st.thread.length && !S.pendingText) {
       out.push(st.session.status === 'idle'
@@ -635,18 +610,14 @@
 
   function renderAll() {
     const st = S.state;
-    const cur = st.session.currentSlide;
-    const scopeBtn = (value, label) => h('button', { class: 'chip' + (S.scope === value ? ' on' : ''), onclick: () => { S.scope = value; render(); } }, label);
     // 질문을 모두 모아 두는 곳이 아니다. 비슷한 질문이 묶여 SHARED 명 이상이 함께 궁금해한 것만 보여 준다.
     const list = st.clusters
       .filter((c) => c.count >= SHARED)
-      .filter((c) => S.scope === 'all' || !isLive() || c.slideNo === cur)
       .sort((a, b) => b.count - a.count || b.createdAt - a.createdAt);
     const out = [];
-    if (isLive()) out.push(h('div', { class: 'row' }, scopeBtn('slide', '현재 슬라이드 p.' + cur), scopeBtn('all', '전체')));
     if (!list.length) {
       out.push(h('div', { class: 'empty' }, h('b', null, '아직 여러 명이 함께 궁금해한 질문이 없어요'),
-        (S.scope === 'slide' && isLive() ? '이 슬라이드에서 ' : '') + '비슷한 질문이 ' + SHARED + '명 이상 모이면 여기에 나타나요.'));
+        '비슷한 질문이 ' + SHARED + '명 이상 모이면 여기에 나타나요.'));
     } else {
       out.push(list.map((c) => questionCard(c, 'all')));
     }
