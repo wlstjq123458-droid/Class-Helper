@@ -273,7 +273,7 @@ route('GET', /^\/api\/courses$/, ({ guest, viewer }) => ({
 
 route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
   const body = await readJson(req);
-  if (guest && store.listCourses().filter((c) => c.owner === 'guest').length >= GUEST_MAX_COURSES) {
+  if (guest && store.listCourses().filter((c) => c.owner === viewer).length >= GUEST_MAX_COURSES) {
     throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
   }
   const courseName = String(body.courseName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
@@ -292,10 +292,10 @@ route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
 // "과목 추가" 창의 "샘플 데이터 추가": 가상 강의 "자료구조 3분반"과 7주차 자료를 이 사람의 강의로 만든다.
 // 샘플은 기본으로 들어 있지 않고, 만든 사람만 보고 다루며 다른 강의처럼 지울 수 있다.
 route('POST', /^\/api\/sample-course$/, ({ guest, viewer }) => {
-  if (guest && store.listCourses().filter((c) => c.owner === 'guest').length >= GUEST_MAX_COURSES) {
+  if (guest && store.listCourses().filter((c) => c.owner === viewer).length >= GUEST_MAX_COURSES) {
     throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
   }
-  if (guest && store.listLectures().filter((l) => l.owner === 'guest').length >= GUEST_MAX_FILES) {
+  if (guest && store.listLectures().filter((l) => l.owner === viewer).length >= GUEST_MAX_FILES) {
     throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
   }
   const { courseName, section } = sampleLecture;
@@ -361,7 +361,7 @@ route('POST', new RegExp(`^/api/courses/${CODE}/copy$`), async ({ req, params, g
   const wanted = Array.isArray(body.lectures) ? new Set(body.lectures.map(String)) : null;
   const sources = store.lecturesOf(from.code).filter((l) => mine(viewer, l) && (!wanted || wanted.has(l.code)));
   if (!sources.length) throw httpError(400, '가져올 강의자료가 없어요.');
-  if (guest && store.listLectures().filter((l) => l.owner === 'guest').length + sources.length > GUEST_MAX_FILES) {
+  if (guest && store.listLectures().filter((l) => l.owner === viewer).length + sources.length > GUEST_MAX_FILES) {
     throw httpError(409, `게스트는 강의자료를 ${GUEST_MAX_FILES}개까지 둘 수 있어요. 있는 자료를 지운 뒤 다시 가져와 주세요.`);
   }
   const result = classroom.copyLectures(target, sources);
@@ -379,7 +379,7 @@ route('POST', /^\/api\/lectures$/, async ({ req, guest, viewer }) => {
   if (!course) throw httpError(400, '강의자료를 넣을 강의를 찾을 수 없어요. 화면을 새로 고쳐 주세요.');
   if (!canSeeCourse(viewer, course)) throw ownerDenied(viewer);
   if (guest) {
-    if (store.listLectures().filter((l) => l.owner === 'guest').length >= GUEST_MAX_FILES) {
+    if (store.listLectures().filter((l) => l.owner === viewer).length >= GUEST_MAX_FILES) {
       throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
     }
   }
@@ -615,7 +615,8 @@ route('POST', api('/quizzes/(z\\d+)/answer'), async ({ req, params }) => {
 });
 
 // 강의의 주인 (course.owner, lecture.owner)
-//   'guest'       : 게스트가 만든 것
+//   'guest:공간'  : 게스트가 만든 것. 공간 값은 게스트가 들어올 때마다 새로 생겨서, 게스트끼리 서로의 강의를 보지 못한다.
+//                   ('guest' 만 적힌 것은 예전 버전의 게스트 강의다. 게스트에게는 보이지 않고 관리자만 지운다.)
 //   'acct:아이디' : 관리자가 추가한 교수 계정이 만든 것
 //   'env'         : 기본 계정(.env)이 만든 것. 주인 표시가 없는 예전 강의도 기본 계정의 것으로 본다.
 // 교수 계정은 자기가 만든 강의만 보고 다룬다. 게스트도 마찬가지다(게스트가 만든 강의). 샘플 데이터로 만든 강의도 만든 사람의 것이다.
@@ -631,19 +632,21 @@ const GUEST_MAX_FILES = 20;
 function viewerOf(req) {
   const account = professor.enabled() ? professor.accountOf(req) : null;
   if (!account) return null;
-  return account.source === 'guest' ? 'guest' : account.source === 'env' ? 'env' : 'acct:' + account.id;
+  return account.source === 'guest' ? 'guest:' + account.space : account.source === 'env' ? 'env' : 'acct:' + account.id;
 }
+/** 게스트의 것인지 (주인 표시나 viewer 값) */
+const isGuestOwner = (owner) => owner === 'guest' || String(owner || '').startsWith('guest:');
 const hasEnvProfessor = () => professor.list().some((a) => a.source === 'env');
 const mine = (viewer, item) => {
   if (!viewer) return true;
   const owner = (item && item.owner) || 'env';
-  return owner === viewer || (owner === 'env' && viewer !== 'guest' && !hasEnvProfessor());
+  return owner === viewer || (owner === 'env' && !isGuestOwner(viewer) && !hasEnvProfessor());
 };
 const canSeeCourse = (viewer, course) => Boolean(course && mine(viewer, course));
 const canSeeLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner && mine(viewer, lecture)) || canSeeCourse(viewer, store.getCourse(lecture.courseCode))));
 const ownsLecture = (viewer, lecture) => Boolean(lecture && (!viewer || (lecture.owner ? mine(viewer, lecture) : mine(viewer, store.getCourse(lecture.courseCode)))));
-const guestDenied = () => httpError(403, '게스트는 게스트가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
-const ownerDenied = (viewer) => (viewer === 'guest' ? guestDenied() : httpError(403, '이 계정으로 만든 강의만 다룰 수 있어요.'));
+const guestDenied = () => httpError(403, '게스트는 자기가 만든 강의만 다룰 수 있어요. 교수 계정으로 로그인해 주세요.');
+const ownerDenied = (viewer) => (isGuestOwner(viewer) ? guestDenied() : httpError(403, '이 계정으로 만든 강의만 다룰 수 있어요.'));
 function setOwner(item, viewer) {
   if (!viewer) return;
   item.owner = viewer;
@@ -652,7 +655,7 @@ function setOwner(item, viewer) {
 /** 교수(계정·게스트)의 요청이 허용 범위 안인지 본다. 범위 밖이면 403. (강의 만들기·자료 올리기는 각 처리 함수에서 본다) */
 function ownerGuard(viewer, method, pathname) {
   if (!viewer) return;
-  if (viewer === 'guest' && pathname.startsWith('/api/eclass/')) throw httpError(403, '게스트는 e-Class 불러오기를 쓸 수 없어요.');
+  if (isGuestOwner(viewer) && pathname.startsWith('/api/eclass/')) throw httpError(403, '게스트는 e-Class 불러오기를 쓸 수 없어요.');
   const course = pathname.match(/^\/api\/courses\/([^/]+)$/);
   if (course && method === 'DELETE') {
     const found = store.getCourse(course[1]);
@@ -730,7 +733,11 @@ for (const [role, account] of [['professor', professor], ['student', student]]) 
     res.setHeader('Set-Cookie', account.cookie(result.token, req.headers['x-forwarded-proto'] === 'https', true));
     store.addGuestAccess({ kind: 'login', role, name: result.name, ...clientAddress(req) }); // 접속 주소는 관리자만 보는 게스트 접속 기록에만 남긴다
     logger.log(role + '.guest', {});
-    if (role === 'professor') seedGuestCourse(); // 관리자가 정해 둔 기본 자료가 있으면 게스트 강의로 넣어 둔다
+    if (role === 'professor') {
+      cleanGuestSpaces(); // 주인이 떠난 지 오래된 게스트 공간의 강의를 지운다
+      touchGuestSpace('guest:' + result.space, true);
+      seedGuestCourse('guest:' + result.space); // 관리자가 정해 둔 기본 자료가 있으면 이 게스트의 강의로 넣어 둔다
+    }
     return { ok: true, expiresAt: result.expiresAt };
   });
 
@@ -769,7 +776,7 @@ route('GET', /^\/api\/admin\/lectures$/, ({ req }) => {
   adminOr401(req);
   const accounts = professor.list();
   const label = (owner) => {
-    if (owner === 'guest') return '게스트 교수';
+    if (isGuestOwner(owner)) return '게스트 교수';
     const a = owner === 'env' ? accounts.find((x) => x.source === 'env') : accounts.find((x) => x.source !== 'env' && 'acct:' + x.id === owner);
     if (a) return (a.name || '교수') + ' (' + a.id + ')';
     return owner === 'env' ? '기본 교수 계정' : '삭제된 계정';
@@ -777,7 +784,8 @@ route('GET', /^\/api\/admin\/lectures$/, ({ req }) => {
   const groups = new Map();
   for (const lecture of store.listLectures()) {
     const course = store.getCourse(lecture.courseCode);
-    const owner = (course && course.owner) || lecture.owner || 'env'; // 주인 표시가 없는 예전 강의는 기본 계정의 것
+    const made = (course && course.owner) || lecture.owner || 'env'; // 주인 표시가 없는 예전 강의는 기본 계정의 것
+    const owner = isGuestOwner(made) ? 'guest' : made; // 게스트는 공간을 나누지 않고 "게스트 교수" 하나로 묶는다 (공간 값은 내려 주지 않는다)
     if (!groups.has(owner)) groups.set(owner, { owner, name: label(owner), lectures: [] });
     groups.get(owner).lectures.push(classroom.lectureSummary(lecture));
   }
@@ -848,7 +856,7 @@ route('GET', /^\/api\/admin\/guest-access$/, ({ req }) => {
 
 // 게스트 교수가 만든 강의·자료 보기와 지우기 (관리자만). 계정으로 만든 강의는 여기서 보이지도 지워지지도 않는다.
 // 목록에는 강의·자료 이름과 건수만 넣는다 (질문, 닉네임, 학생 번호, 입장 코드, 게스트 이름·접속 주소는 넣지 않는다).
-const guestCourses = () => store.listCourses().filter((c) => c.owner === 'guest').map((c) => ({
+const guestCourses = () => store.listCourses().filter((c) => isGuestOwner(c.owner)).map((c) => ({
   code: c.code,
   courseName: c.courseName,
   section: c.section || '',
@@ -866,7 +874,7 @@ route('GET', /^\/api\/admin\/guest-courses$/, ({ req }) => {
 route('DELETE', new RegExp(`^/api/admin/guest-courses/${CODE}$`), ({ req, params }) => {
   adminOr401(req);
   const course = store.getCourse(params[0]);
-  if (!course || course.owner !== 'guest') throw httpError(404, '게스트가 만든 강의를 찾을 수 없어요.');
+  if (!course || !isGuestOwner(course.owner)) throw httpError(404, '게스트가 만든 강의를 찾을 수 없어요.');
   const files = store.lecturesOf(course.code);
   for (const lecture of files) classroom.sessionAction(lecture, 'reset'); // 진행 중인 가상 학생 정리
   logger.log('admin.guest.delete', { course: course.code, files: files.length });
@@ -878,35 +886,67 @@ route('DELETE', new RegExp(`^/api/admin/guest-lectures/${CODE}$`), ({ req, param
   adminOr401(req);
   const lecture = store.getLecture(params[0]);
   const course = lecture && store.getCourse(lecture.courseCode);
-  if (!lecture || !course || course.owner !== 'guest') throw httpError(404, '게스트가 올린 자료를 찾을 수 없어요.');
+  if (!lecture || !course || !isGuestOwner(course.owner)) throw httpError(404, '게스트가 올린 자료를 찾을 수 없어요.');
   classroom.sessionAction(lecture, 'reset');
   logger.log('admin.guest.delete', { course: course.code, lecture: lecture.code });
   store.deleteLecture(lecture.code);
   return { courses: guestCourses() };
 });
 
+// 게스트 공간: 게스트 교수가 들어올 때마다 새 공간이 생긴다. 마지막으로 쓴 시각을 적어 두고,
+// 하루 넘게 쓰지 않은 공간의 강의는 다음 게스트 교수가 들어올 때 지운다. (공간 값은 저장소에만 있고 응답·로그에 넣지 않는다)
+const GUEST_SPACE_KEEP_MS = 24 * 60 * 60 * 1000;
+const GUEST_SPACE_TOUCH_MS = 10 * 60 * 1000;
+function touchGuestSpace(owner, force = false) {
+  const spaces = store.getSetting('guestSpaces') || {};
+  const at = Date.now();
+  if (!force && at - (spaces[owner] || 0) < GUEST_SPACE_TOUCH_MS) return; // 요청마다 저장하지 않는다
+  spaces[owner] = at;
+  store.setSetting('guestSpaces', spaces);
+}
+function cleanGuestSpaces() {
+  const spaces = store.getSetting('guestSpaces') || {};
+  const at = Date.now();
+  let removed = 0;
+  for (const course of store.listCourses()) {
+    // 예전 버전의 게스트 강의('guest')는 여기서 지우지 않는다. 관리자가 "게스트가 올린 자료"에서 지운다.
+    if (!String(course.owner || '').startsWith('guest:') || at - (spaces[course.owner] || 0) < GUEST_SPACE_KEEP_MS) continue;
+    store.deleteCourse(course.code);
+    removed++;
+  }
+  const live = new Set(store.listCourses().map((c) => c.owner));
+  let changed = false;
+  for (const owner of Object.keys(spaces)) {
+    if (live.has(owner) || at - spaces[owner] < GUEST_SPACE_KEEP_MS) continue;
+    delete spaces[owner];
+    changed = true;
+  }
+  if (changed) store.setSetting('guestSpaces', spaces);
+  if (removed) logger.log('guest.clean', { courses: removed });
+}
+
 // 게스트 교수 기본 자료 (관리자만 정한다). 관리자가 고른 강의의 슬라이드·주차·PDF 를 게스트 강의로 복사해 둔다.
 // 질문·학생·입장 코드·통계는 복사하지 않고, 원래 강의의 교수 이름도 넣지 않는다. 원래 강의는 건드리지 않는다.
 function guestSeedSource() {
   const code = store.getSetting('guestSeed');
   const course = code ? store.getCourse(code) : null;
-  return course && course.owner !== 'guest' ? course : null;
+  return course && !isGuestOwner(course.owner) ? course : null;
 }
-function seedGuestCourse() {
+function seedGuestCourse(owner) {
   try {
     const from = guestSeedSource();
-    if (!from || !professor.guestEnabled()) return;
+    if (!from || !professor.guestEnabled() || !isGuestOwner(owner) || owner === 'guest') return;
     const sources = store.lecturesOf(from.code);
     if (!sources.length) return;
-    let target = store.listCourses().find((c) => c.owner === 'guest' && c.courseName === from.courseName && (c.section || '') === (from.section || ''));
+    let target = store.listCourses().find((c) => c.owner === owner && c.courseName === from.courseName && (c.section || '') === (from.section || ''));
     if (!target) {
       target = store.createCourse({ courseName: from.courseName, section: from.section || '' });
-      setOwner(target, 'guest');
+      setOwner(target, owner);
     }
     const result = classroom.copyLectures(target, sources); // 주차와 제목이 같은 자료가 이미 있으면 건너뛴다
     result.made.forEach((lecture) => {
       lecture.professor = '';
-      setOwner(lecture, 'guest');
+      setOwner(lecture, owner);
     });
     if (result.made.length) logger.log('guest.seed', { course: target.code, copied: result.made.length });
   } catch (err) {
@@ -923,7 +963,7 @@ const guestSeedStatus = () => {
   return {
     code: source ? source.code : null,
     // 고를 수 있는 강의: 계정으로 만든 강의 가운데 자료가 있는 것 (이름과 자료 수만 넣는다)
-    options: store.listCourses().filter((c) => c.owner !== 'guest' && store.lecturesOf(c.code).length)
+    options: store.listCourses().filter((c) => !isGuestOwner(c.owner) && store.lecturesOf(c.code).length)
       .map((c) => ({ code: c.code, courseName: c.courseName, section: c.section || '', professor: who(c.owner), files: store.lecturesOf(c.code).length })),
   };
 };
@@ -937,7 +977,7 @@ route('PUT', /^\/api\/admin\/guest-seed$/, async ({ req }) => {
   const code = body.code ? String(body.code) : null;
   if (code) {
     const course = store.getCourse(code);
-    if (!course || course.owner === 'guest' || !store.lecturesOf(course.code).length) throw httpError(400, '기본 자료로 쓸 강의를 다시 골라 주세요.');
+    if (!course || isGuestOwner(course.owner) || !store.lecturesOf(course.code).length) throw httpError(400, '기본 자료로 쓸 강의를 다시 골라 주세요.');
   }
   store.setSetting('guestSeed', code);
   logger.log('admin.guest.seed', { course: code });
@@ -1017,31 +1057,33 @@ route('GET', /^\/api\/admin\/usage$/, ({ req }) => {
   const real = { ...blank(), byKind: { answer: blank(), followup: blank(), general: blank(), detail: blank(), note: blank(), study: blank() }, costKnown: true, unknownModels: [] };
   const mock = blank();
   const days = [];
-  for (const date of logger.dates().slice().reverse()) {
+  // 합계는 저장소(DB 에도 저장됨)의 날짜별 합계에서 읽는다. 동작 기록 파일은 재배포하면 지워지기 때문이다.
+  const usage = store.listUsage();
+  for (const date of Object.keys(usage).sort()) {
     const day = { date, ...blank(), mockCalls: 0 };
-    logger.scan(date, 'ai.call', (e) => {
-      const t = e.tokens || {};
-      if (e.engine !== 'claude') {
-        mock.calls++;
+    for (const [key, t] of Object.entries(usage[date])) {
+      if (key === 'mock') {
+        mock.calls += t.calls;
         mock.total += t.total || 0;
-        day.mockCalls++;
-        return;
+        day.mockCalls += t.calls;
+        continue;
       }
-      const price = PRICE_PER_MTOK[e.model];
+      const [, model, kind] = key.split('|');
+      const price = PRICE_PER_MTOK[model];
       const cost = price ? ((t.input || 0) * price[0] + (t.output || 0) * price[1]) / 1e6 : 0;
       if (!price) {
         real.costKnown = false; // 가격표(ai.MODEL_CHOICES)에 없는 모델로 한 호출: 토큰은 세지만 비용은 0 으로 들어간다
-        const name = String(e.model || '이름 없는 모델').slice(0, 60);
+        const name = String(model || '이름 없는 모델').slice(0, 60);
         if (!real.unknownModels.includes(name) && real.unknownModels.length < 5) real.unknownModels.push(name);
       }
-      for (const bucket of [real, day, real.byKind[e.kind] || (real.byKind[e.kind] = blank())]) {
-        bucket.calls++;
+      for (const bucket of [real, day, real.byKind[kind] || (real.byKind[kind] = blank())]) {
+        bucket.calls += t.calls;
         bucket.input += t.input || 0;
         bucket.output += t.output || 0;
         bucket.total += t.total || 0;
         bucket.cost += cost;
       }
-    });
+    }
     if (day.calls || day.mockCalls) days.push(day);
   }
   return { engine: ai.engineInfo(), model: ai.modelInfo(), lectures, real, mock, days: days.reverse(), logs: logger.info(), prices: PRICE_PER_MTOK };
@@ -1154,13 +1196,14 @@ const server = http.createServer(async (req, res) => {
       throw httpError(400, '주소가 올바르지 않아요.');
     }
     logRemote(req, pathname);
-    let viewer = null; // 교수 API 를 부른 사람: 'guest' | 'env' | 'acct:아이디' | null(교수 계정이 없는 서버)
+    let viewer = null; // 교수 API 를 부른 사람: 'guest:공간' | 'env' | 'acct:아이디' | null(교수 계정이 없는 서버)
     if (PROFESSOR_ONLY.some(([method, pattern]) => method === req.method && pattern.test(pathname))) {
       professorOr401(req);
       viewer = viewerOf(req);
       ownerGuard(viewer, req.method, pathname);
     }
-    const guest = viewer === 'guest';
+    const guest = isGuestOwner(viewer);
+    if (guest) touchGuestSpace(viewer);
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = pathname.match(r.pattern);
@@ -1218,6 +1261,11 @@ process.on('SIGINT', shutdown);
 store.init().then(() => {
   ai.loadSavedModel();
   logger.prune();
+  // 날짜별 AI 사용량 합계를 처음 쓰는 서버: 남아 있는 동작 기록의 AI 호출을 한 번 옮겨 담는다
+  if (!store.getSetting('usageFromLogs')) {
+    for (const date of logger.dates()) logger.scan(date, 'ai.call', (e) => store.addUsage(e.at, e));
+    store.setSetting('usageFromLogs', true);
+  }
   for (const lecture of store.listLectures()) {
     const fixed = classroom.repairNumericTitles(lecture);
     if (fixed) console.log(`  [자료 정리] ${lecture.title}: 쪽 번호로 잡혀 있던 슬라이드 제목 ${fixed}개를 본문 첫 줄로 바로잡았어요.`);

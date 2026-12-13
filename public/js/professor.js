@@ -1245,7 +1245,7 @@
     const guest = Boolean(info.professor && info.professor.guest);
     if (guest) {
       document.getElementById('engine').append(h('span', { class: 'pill' }, '게스트' + (info.professor.name ? ' · ' + info.professor.name : '')));
-      listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 게스트가 만든 강의만 보여요. "+ 과목 추가"에서 샘플 데이터를 넣거나 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
+      listEl.before(h('p', { class: 'notice-bar note', style: 'margin-bottom:16px' }, '게스트로 둘러보는 중이에요. 이번에 들어와서 만든 강의만 보여요. "+ 과목 추가"에서 샘플 데이터를 넣거나 강의를 새로 추가해서 자료를 올려 볼 수 있어요.'));
     } else if (info.professor && info.professor.name) {
       // 계정으로 들어왔으면 누구로 들어와 있는지 보여 준다. 강의 목록은 이 계정이 만든 강의다.
       document.getElementById('engine').append(h('span', { class: 'pill', title: '이 계정으로 만든 강의만 보여요' }, info.professor.name + ' 계정'));

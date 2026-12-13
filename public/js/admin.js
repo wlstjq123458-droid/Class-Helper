@@ -480,7 +480,7 @@
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestCourses }, icon('file', 15), '게스트가 올린 자료'),
         h('button', { class: 'btn sm', type: 'button', onclick: openGuestAccess }, icon('users', 15), '게스트 접속 기록 보기')),
-      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 게스트가 만든 강의만 다룰 수 있고, 계정으로 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
+      h('p', { class: 'muted small', style: 'margin-top:10px' }, '켜 두면 첫 화면에 "게스트로 둘러보기" 버튼이 나와서 아이디·비밀번호 없이 들어올 수 있어요. 게스트 교수는 들어올 때마다 자기만의 공간에서 시작해 자기가 만든 강의만 다룰 수 있고, 계정이나 다른 게스트가 만든 강의는 볼 수 없어요. 게스트 학생의 질문도 AI 답변을 쓰므로 토큰이 들어요. 게스트가 들어온 시간과 접속 주소(IP)는 기록되고, 오른쪽 버튼으로 볼 수 있어요.'),
       guestSeedRow(),
       g.locked ? h('p', { class: 'notice-bar warn', style: 'margin-top:10px' }, '서버의 환경 변수 GUEST_LOGIN=off 로 꺼져 있어요. 여기서는 켤 수 없어요.') : null,
       g.on && !g.locked && !(g.professor && g.student) ? h('p', { class: 'tiny muted', style: 'margin-top:8px' }, '계정이 하나도 없는 역할은 게스트로도 들어올 수 없어요.') : null);
@@ -577,7 +577,7 @@
           '고르면 다음 질문부터 바로 적용되고, 서버를 다시 켜도 유지돼요. 같은 수업으로 재 보면 토큰 수는 세 모델이 거의 같고 비용이 달라요.',
           u.engine.engine === 'claude' ? '' : ' 지금은 모의 엔진으로 동작 중이라, 이 선택은 Claude가 켜졌을 때 쓰여요.')),
       h('div', { class: 'row wrap', style: 'margin-bottom:10px' },
-        h('span', { class: 'small muted' }, '지금 AI 엔진: ', h('b', null, model), ' · 동작 기록에 남아 있는 최근 ' + u.logs.keepDays + '일의 AI 호출을 더한 값이에요.'),
+        h('span', { class: 'small muted' }, '지금 AI 엔진: ', h('b', null, model), ' · 지금까지의 AI 호출을 날짜별로 더한 값이에요. 다시 배포해도 남아요.'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn sm', onclick: loadUsage }, icon('refresh', 15), '새로 고침')),
       // Claude 가 지금 실제로 답하고 있는지: 서버를 켠 뒤 마지막으로 성공·실패한 호출
