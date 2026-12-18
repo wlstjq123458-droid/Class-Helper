@@ -246,7 +246,7 @@
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.disabled = locked;
-      clear(b, b.dataset.role === 'student' ? '학생용' : '교수용', locked ? h('small', null, '현재 학생 신분으로 로그인 중입니다') : null);
+      clear(b, b.dataset.role === 'student' ? '학생용' : '교수용');
     });
     if (!info) return;
     if (needsLogin(role)) clear(panel, loginForm(role));
