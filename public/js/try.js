@@ -1,4 +1,5 @@
-/* 체험모드(Easy): 게스트 교수·게스트 학생으로 들어가 샘플 강의의 수업을 열고, 두 화면을 한 창에 나란히 보여 준다.
+/* 체험모드(Easy): 게스트 교수·게스트 학생으로 들어가 체험모드 전용 수업을 열고, 두 화면을 한 창에 나란히 보여 준다.
+   이 수업은 서버가 따로 표시해 두어(/api/try-course) 강의 목록이나 첫 화면의 수업 목록에 나오지 않는다.
    게스트 로그인의 규칙(이름을 적어야 들어감, 접속 기록 안내, 자기가 만든 강의만 다룸)을 그대로 따른다. */
 (function () {
   'use strict';
@@ -58,15 +59,13 @@
     if (!guestBoth) setTimeout(() => name.focus(), 0);
   }
 
-  /** 게스트 교수·학생으로 들어가고, 샘플 강의를 찾아(없으면 만들어) 수업을 시작한다 */
+  /** 게스트 교수·학생으로 들어가고, 체험모드 전용 수업을 받아(없으면 서버가 만든다) 수업을 시작한다 */
   async function prepare(name) {
     for (const role of ['professor', 'student']) {
       if (!T.info[role].guest) await api('/api/' + role + '/guest', { method: 'POST', body: { name } });
     }
-    // 수업은 이 게스트의 샘플 강의로 연다 (없으면 만들고, 수업 중이 아니면 시작한다). 게스트로 새로 들어오면 공간이 새로 생겨 수업도 새로 열린다.
-    const list = (await api('/api/courses')).courses || [];
-    let course = list.find((c) => c.sample && c.files && c.files.length);
-    if (!course) course = (await api('/api/sample-course', { method: 'POST', body: {} })).course;
+    // 수업은 체험모드 전용 수업으로 연다 (수업 중이 아니면 시작한다). 게스트가 직접 만든 강의와 섞이지 않는다.
+    const course = (await api('/api/try-course', { method: 'POST', body: {} })).course;
     const file = course.files.find((f) => f.code === course.activeCode) || course.files[0];
     if (file.status !== 'live') await api('/api/lectures/' + file.code + '/session', { method: 'POST', body: { action: 'start' } });
     const pass = await CH.coursePass(course.code);

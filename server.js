@@ -268,19 +268,19 @@ function courseOr404(code) {
 // 교수 계정에게는 그 계정이 만든 강의만, 게스트에게는 게스트가 만든 강의만 보여 준다
 route('GET', /^\/api\/courses$/, ({ guest, viewer }) => ({
   guest: Boolean(guest),
-  courses: store.listCourses().filter((c) => canSeeCourse(viewer, c)).map(classroom.courseSummary),
+  courses: store.listCourses().filter((c) => canSeeCourse(viewer, c) && !c.trial).map(classroom.courseSummary), // 체험모드의 수업은 강의 목록에 넣지 않는다
 }));
 
 route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
   const body = await readJson(req);
-  if (guest && store.listCourses().filter((c) => c.owner === viewer).length >= GUEST_MAX_COURSES) {
+  if (guest && store.listCourses().filter((c) => c.owner === viewer && !c.trial).length >= GUEST_MAX_COURSES) {
     throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
   }
   const courseName = String(body.courseName || '').replace(/\s+/g, ' ').trim().slice(0, 40);
   const section = String(body.section || '').replace(/\s+/g, ' ').trim().slice(0, 20);
   if (!courseName) throw httpError(400, '과목명을 적어 주세요.');
   // 같은 이름은 이 사람에게 보이는 강의 안에서만 막는다 (다른 계정의 강의가 있는지는 알려 주지 않는다)
-  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && c.courseName === courseName && (c.section || '') === section)) {
+  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && !c.trial && c.courseName === courseName && (c.section || '') === section)) {
     throw httpError(409, '같은 과목·분반의 강의가 이미 있어요. 그 강의에 자료를 추가해 주세요.');
   }
   const course = store.createCourse({ courseName, section });
@@ -292,14 +292,14 @@ route('POST', /^\/api\/courses$/, async ({ req, guest, viewer }) => {
 // "과목 추가" 창의 "샘플 데이터 추가": 가상 강의 "자료구조 3분반"과 7주차 자료를 이 사람의 강의로 만든다.
 // 샘플은 기본으로 들어 있지 않고, 만든 사람만 보고 다루며 다른 강의처럼 지울 수 있다.
 route('POST', /^\/api\/sample-course$/, ({ guest, viewer }) => {
-  if (guest && store.listCourses().filter((c) => c.owner === viewer).length >= GUEST_MAX_COURSES) {
+  if (guest && store.listCourses().filter((c) => c.owner === viewer && !c.trial).length >= GUEST_MAX_COURSES) {
     throw httpError(409, `게스트가 만든 강의가 이미 ${GUEST_MAX_COURSES}개예요. 있는 강의를 쓰거나 지운 뒤 다시 만들어 주세요.`);
   }
-  if (guest && store.listLectures().filter((l) => l.owner === viewer).length >= GUEST_MAX_FILES) {
+  if (guest && store.listLectures().filter((l) => l.owner === viewer && !l.trial).length >= GUEST_MAX_FILES) {
     throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
   }
   const { courseName, section } = sampleLecture;
-  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && c.courseName === courseName && (c.section || '') === (section || ''))) {
+  if (store.listCourses().some((c) => canSeeCourse(viewer, c) && !c.trial && c.courseName === courseName && (c.section || '') === (section || ''))) {
     throw httpError(409, `"${courseName} ${section}" 강의가 이미 있어요. 샘플을 다시 만들려면 그 강의를 지운 뒤 눌러 주세요.`);
   }
   const made = store.createSampleCourse();
@@ -307,6 +307,24 @@ route('POST', /^\/api\/sample-course$/, ({ guest, viewer }) => {
   setOwner(made.lecture, viewer);
   logger.log('course.sample', { course: made.course.code, lecture: made.lecture.code, guest: Boolean(guest) });
   return { course: classroom.courseSummary(made.course) };
+});
+
+// 체험모드(/try)의 수업. 게스트 교수의 공간에 "체험모드 수업" 표시(trial)를 붙여 따로 만든다.
+// 이 수업은 강의 목록, 첫 화면의 수업 목록, 학생의 "최근 들어간 수업"에 나오지 않고 게스트의 강의 개수에도 세지 않는다.
+// 체험모드 화면에서만 열리고, 게스트가 직접 만든 강의와 섞이지 않는다. 공간마다 하나만 둔다(있으면 그것을 돌려준다).
+route('POST', /^\/api\/try-course$/, ({ guest, viewer }) => {
+  if (!guest) throw httpError(403, '체험모드는 게스트로 들어와서 쓸 수 있어요.');
+  let course = store.listCourses().find((c) => c.owner === viewer && c.trial);
+  if (!course) {
+    const made = store.createSampleCourse();
+    for (const item of [made.course, made.lecture]) {
+      item.trial = true;
+      setOwner(item, viewer);
+    }
+    course = made.course;
+    logger.log('course.trial', { course: course.code, lecture: made.lecture.code });
+  }
+  return { course: classroom.courseSummary(course) };
 });
 
 route('DELETE', new RegExp(`^/api/courses/${CODE}$`), ({ params }) => {
@@ -361,7 +379,7 @@ route('POST', new RegExp(`^/api/courses/${CODE}/copy$`), async ({ req, params, g
   const wanted = Array.isArray(body.lectures) ? new Set(body.lectures.map(String)) : null;
   const sources = store.lecturesOf(from.code).filter((l) => mine(viewer, l) && (!wanted || wanted.has(l.code)));
   if (!sources.length) throw httpError(400, '가져올 강의자료가 없어요.');
-  if (guest && store.listLectures().filter((l) => l.owner === viewer).length + sources.length > GUEST_MAX_FILES) {
+  if (guest && store.listLectures().filter((l) => l.owner === viewer && !l.trial).length + sources.length > GUEST_MAX_FILES) {
     throw httpError(409, `게스트는 강의자료를 ${GUEST_MAX_FILES}개까지 둘 수 있어요. 있는 자료를 지운 뒤 다시 가져와 주세요.`);
   }
   const result = classroom.copyLectures(target, sources);
@@ -371,7 +389,13 @@ route('POST', new RegExp(`^/api/courses/${CODE}/copy$`), async ({ req, params, g
 });
 
 // 강의자료 목록 / 등록 / 삭제
-route('GET', /^\/api\/lectures$/, () => ({ lectures: store.listLectures().map(classroom.lectureSummary) }));
+// 첫 화면의 "지금 수업 중인 강의" 목록. 게스트 교수의 강의는 넣지 않는다:
+// 체험모드는 게스트마다 같은 이름의 샘플 수업을 열기 때문에, 넣으면 같은 제목이 여러 줄 나온다. (게스트 수업은 QR·입장 코드로 들어간다)
+route('GET', /^\/api\/lectures$/, () => ({
+  lectures: store.listLectures()
+    .filter((l) => !isGuestOwner(l.owner) && !isGuestOwner((store.getCourse(l.courseCode) || {}).owner))
+    .map(classroom.lectureSummary),
+}));
 
 route('POST', /^\/api\/lectures$/, async ({ req, guest, viewer }) => {
   const body = await readJson(req);
@@ -379,7 +403,7 @@ route('POST', /^\/api\/lectures$/, async ({ req, guest, viewer }) => {
   if (!course) throw httpError(400, '강의자료를 넣을 강의를 찾을 수 없어요. 화면을 새로 고쳐 주세요.');
   if (!canSeeCourse(viewer, course)) throw ownerDenied(viewer);
   if (guest) {
-    if (store.listLectures().filter((l) => l.owner === viewer).length >= GUEST_MAX_FILES) {
+    if (store.listLectures().filter((l) => l.owner === viewer && !l.trial).length >= GUEST_MAX_FILES) {
       throw httpError(409, `게스트가 올린 강의자료가 이미 ${GUEST_MAX_FILES}개예요. 있는 자료를 쓰거나 지운 뒤 다시 올려 주세요.`);
     }
   }
@@ -677,6 +701,7 @@ const PROFESSOR_ONLY = [
   ['GET', /^\/api\/courses\/[^/]+\/pass$/],
   ['POST', /^\/api\/courses$/],
   ['POST', /^\/api\/sample-course$/], // 샘플 데이터 추가
+  ['POST', /^\/api\/try-course$/], // 체험모드의 수업 (게스트만, 처리 함수에서 확인)
   ['POST', /^\/api\/courses\/[^/]+\/copy$/], // 다른 분반의 자료 복사 (두 분반의 주인은 처리 함수에서 확인)
   ['DELETE', /^\/api\/courses\/[^/]+$/],
   ['POST', /^\/api\/lectures$/],
@@ -861,6 +886,7 @@ const guestCourses = () => store.listCourses().filter((c) => isGuestOwner(c.owne
   courseName: c.courseName,
   section: c.section || '',
   createdAt: c.createdAt || null,
+  trial: Boolean(c.trial), // 체험모드가 만든 수업
   files: store.lecturesOf(c.code).map((l) => ({
     code: l.code, title: l.title, week: l.week || null, slideCount: l.slides.length, questions: l.clusters.length, status: l.session.status, createdAt: l.createdAt || null,
   })),
@@ -924,6 +950,28 @@ function cleanGuestSpaces() {
   if (changed) store.setSetting('guestSpaces', spaces);
   if (removed) logger.log('guest.clean', { courses: removed });
 }
+
+// 게스트 수업 자동 종료: 게스트 교수가 "수업 종료"를 누르지 않고 창을 닫으면 수업이 계속 수업 중으로 남는다.
+// 게스트 교수의 화면이 서버에 마지막으로 요청한 지 10분이 지나면 그 게스트의 수업을 끝낸다. (교수 화면은 2초마다 상태를 묻는다)
+// 계정으로 만든 강의의 수업은 건드리지 않는다. 실제 수업 중에 노트북을 덮어 둘 수 있다.
+const GUEST_IDLE_MS = (Number(process.env.GUEST_IDLE_MINUTES) || 10) * 60 * 1000;
+const BOOT_AT = Date.now();
+const guestSeen = new Map(); // 게스트 공간 → 마지막 요청 시각 (서버를 다시 켜면 켠 시각부터 다시 센다)
+function endIdleGuestSessions() {
+  const at = Date.now();
+  for (const lecture of store.listLectures()) {
+    if (lecture.session.status !== 'live') continue;
+    const owner = lecture.owner || (store.getCourse(lecture.courseCode) || {}).owner;
+    if (!isGuestOwner(owner)) continue;
+    const seen = Math.max(guestSeen.get(owner) || 0, lecture.session.startedAt || 0, BOOT_AT);
+    if (at - seen < GUEST_IDLE_MS) continue;
+    if (classroom.sessionAction(lecture, 'end').ok) logger.log('session.auto_end', { lecture: lecture.code });
+  }
+  for (const [owner, seen] of guestSeen) if (at - seen > GUEST_SPACE_KEEP_MS) guestSeen.delete(owner);
+}
+setInterval(() => {
+  try { endIdleGuestSessions(); } catch (err) { logger.log('session.auto_end.fail', { reason: err.code || 'error' }); }
+}, Math.min(30 * 1000, GUEST_IDLE_MS)).unref();
 
 // 게스트 교수 기본 자료 (관리자만 정한다). 관리자가 고른 강의의 슬라이드·주차·PDF 를 게스트 강의로 복사해 둔다.
 // 질문·학생·입장 코드·통계는 복사하지 않고, 원래 강의의 교수 이름도 넣지 않는다. 원래 강의는 건드리지 않는다.
@@ -1203,7 +1251,10 @@ const server = http.createServer(async (req, res) => {
       ownerGuard(viewer, req.method, pathname);
     }
     const guest = isGuestOwner(viewer);
-    if (guest) touchGuestSpace(viewer);
+    if (guest) {
+      guestSeen.set(viewer, Date.now());
+      touchGuestSpace(viewer);
+    }
     for (const r of routes) {
       if (r.method !== req.method) continue;
       const m = pathname.match(r.pattern);

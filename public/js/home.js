@@ -237,10 +237,16 @@
   }
 
   function render() {
+    // 학생으로 로그인해 있는 동안에는 교수용 탭을 잠근다 (로그아웃하면 풀린다)
+    const asStudent = Boolean(info) && account('student').loginEnabled && account('student').loggedIn && entered.student;
+    if (asStudent) role = 'student';
     tabs.forEach((b) => {
       const on = b.dataset.role === role;
+      const locked = asStudent && b.dataset.role === 'professor';
       b.classList.toggle('on', on);
       b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.disabled = locked;
+      clear(b, b.dataset.role === 'student' ? '학생용' : '교수용', locked ? h('small', null, '현재 학생 신분으로 로그인 중입니다') : null);
     });
     if (!info) return;
     if (needsLogin(role)) clear(panel, loginForm(role));

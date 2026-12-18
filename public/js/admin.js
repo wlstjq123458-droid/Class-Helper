@@ -176,7 +176,7 @@
     'session.start': '수업 시작', 'session.end': '수업 종료', 'session.reset': '초기화', 'simulate.start': '가상 학생',
     'lecture.create': '자료 등록', 'lecture.copy': '분반 자료 복사', 'lecture.pdf': 'PDF 저장', 'lecture.edit': '자료 수정', 'lecture.delete': '자료 삭제',
     'course.create': '강의 추가', 'course.delete': '강의 삭제', 'eclass.files': 'e-Class 목록', 'eclass.download': 'e-Class 받기',
-    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.guest.delete': '게스트 자료 삭제', 'admin.guest.seed': '게스트 기본 자료 설정', 'guest.seed': '게스트 기본 자료 복사', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
+    'answer.professor': '교수 답변', 'cluster.flag': '수업태도 표시', 'admin.guest.delete': '게스트 자료 삭제', 'admin.guest.seed': '게스트 기본 자료 설정', 'course.trial': '체험모드 수업 만들기', 'session.auto_end': '게스트 수업 자동 종료', 'guest.seed': '게스트 기본 자료 복사', 'admin.login': '관리자 로그인', 'admin.guest': '게스트 로그인 설정', 'admin.guestlog': '게스트 접속 기록 열람', 'professor.guest': '교수 게스트 입장', 'student.guest': '학생 게스트 입장', 'admin.reveal': '작성자 확인', 'admin.account.add': '계정 추가', 'admin.account.remove': '계정 삭제', 'admin.model': '모델 변경', 'admin.theme': '화면 스타일 변경',
     'professor.login': '교수 로그인', 'student.login': '학생 로그인', 'request.fail': '요청 오류', 'server.error': '서버 오류', 'server.start': '서버 시작',
   };
   const WHY = { not_started: '수업 전', ended: '수업 종료 후', inappropriate: '부적절 글 필터', spam: '도배', too_fast: '너무 빠름' };
@@ -378,6 +378,7 @@
             ? h('div', { class: 'guestlog-scroll' }, courses.map((c) => h('div', { class: 'card', style: 'margin-bottom:10px' },
               h('div', { class: 'row wrap', style: 'gap:8px' },
                 h('b', null, c.courseName + (c.section ? ' · ' + c.section : '')),
+                c.trial ? h('span', { class: 'pill' }, '체험모드') : null,
                 h('span', { class: 'tiny muted' }, '자료 ' + c.files.length + '개' + (c.createdAt ? ' · ' + timeText(c.createdAt) + ' 만듦' : '')),
                 h('span', { class: 'spacer' }),
                 h('button', { class: 'btn danger sm', type: 'button', 'aria-label': c.courseName + ' ' + c.section + ' 강의 삭제', onclick: () => del('/api/admin/guest-courses/' + c.code, '강의를 삭제할까요?', '"' + c.courseName + (c.section ? ' · ' + c.section : '') + '"와 자료 ' + c.files.length + '개, 달린 질문이 모두 지워져요. 되돌릴 수 없어요.') }, icon('trash', 15), '강의 삭제')),
